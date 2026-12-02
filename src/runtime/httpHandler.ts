@@ -10,9 +10,7 @@
  *   serverless functions (Vercel) où l'instance n'est pas garantie de
  *   survivre, et c'est cohérent avec un MCP en lecture seule sans état.
  *
- * - Mode **public-only** : par défaut le handler force `publicOnly=true` et
- *   `allowInternalTools=false` (lus depuis `cfg.remote`), refuse explicitement
- *   `mode=internal` côté outils, et n'enregistre pas les outils internal.
+ * - Mode **public-only** imposé par le registre des outils MCP.
  *
  * - **JSON response** activée (`enableJsonResponse: true`) : on évite de
  *   maintenir une connexion SSE longue durée, peu adaptée à un déploiement
@@ -32,7 +30,7 @@
  */
 
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { loadConfig, type AppConfig } from "../config.js";
+import { loadConfig, PUBLIC_HTTP_POLICY, type AppConfig } from "../config.js";
 import { assertConfigLimits } from "../utils/validation.js";
 import { createAnnecySigMcpServer } from "../server.js";
 import { checkBearer } from "./httpAuth.js";
@@ -223,7 +221,7 @@ export async function handleHttpMcpRequest(
     bootWarningEmitted = true;
     warnIfPublicTokenMissing({
       bearerRequired: cfg.remote.publicReadToken !== undefined,
-      publicOnly: cfg.remote.publicOnly,
+      publicOnly: PUBLIC_HTTP_POLICY.publicOnly,
     });
   }
 
@@ -262,12 +260,7 @@ export async function handleHttpMcpRequest(
 
   // 4. Création éphémère du serveur MCP en mode stateless avec verrou
   //    public-only + outils internal masqués selon la config.
-  const server = createAnnecySigMcpServer(cfg, {
-    transport: "http",
-    publicOnly: cfg.remote.publicOnly,
-    allowInternalTools: cfg.remote.allowInternalTools,
-    defaultMode: "public",
-  });
+  const server = createAnnecySigMcpServer(cfg, { transport: "http" });
 
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
@@ -354,7 +347,7 @@ export function handleHttpHealthRequest(
 
 /**
  * Handler `/api/health/internal` — diagnostic détaillé, **protégé par Bearer**
- * (`MCP_ADMIN_TOKEN`, fallback `MCP_PUBLIC_READ_TOKEN`).
+ * (`MCP_ADMIN_TOKEN` dédié).
  */
 export async function handleHttpInternalHealthRequest(
   req: Request,

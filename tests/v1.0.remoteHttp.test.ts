@@ -42,13 +42,13 @@ async function connectInMemory(server: Awaited<ReturnType<typeof createAnnecySig
 }
 
 describe("V1.0 — createAnnecySigMcpServer en mode remote public", () => {
-  it("n'enregistre pas les outils internal-only quand allowInternalTools=false", async () => {
+  it("exclut les outils internes même avec des options HTTP permissives", async () => {
     const cfg = loadConfig();
     const server = createAnnecySigMcpServer(cfg, {
       transport: "http",
-      publicOnly: true,
-      allowInternalTools: false,
-      defaultMode: "public",
+      publicOnly: false,
+      allowInternalTools: true,
+      defaultMode: "internal",
     });
     const { client } = await connectInMemory(server);
     try {

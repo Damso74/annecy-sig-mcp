@@ -25,8 +25,8 @@ function publicConfig() {
     ...config,
     remote: {
       ...config.remote,
-      publicOnly: true,
-      allowInternalTools: false,
+      publicOnly: false,
+      allowInternalTools: true,
       rateLimitEnabled: false,
       publicReadToken: undefined,
       adminToken: undefined,
@@ -49,8 +49,8 @@ async function callPublicTool(name: string, args: Record<string, unknown>, expec
 }
 
 describe("Frontières de sécurité HTTP", () => {
-  it("refuse une couche interne en mode public avant tout accès ArcGIS", async () => {
-    await callPublicTool("describe_layer", { serviceKey: "travaux", layerId: 3, mode: "public" }, "FORBIDDEN");
+  it("applique le périmètre public malgré une configuration HTTP permissive", async () => {
+    await callPublicTool("describe_layer", { serviceKey: "travaux", layerId: 3, mode: "internal" }, "FORBIDDEN");
   });
 
   it("exige le Bearer admin pour le diagnostic lorsque les deux accès sont configurés", async () => {
@@ -67,7 +67,20 @@ describe("Frontières de sécurité HTTP", () => {
     const allowed = await handleHttpInternalHealthRequest(healthRequest(adminToken), options);
     expect(allowed.status).toBe(200);
     expect(allowed.headers.get("cache-control")).toBe("no-store");
+    const shared = { config: { ...config, remote: { ...config.remote, publicReadToken, adminToken: publicReadToken } } };
+    const deniedShared = await handleHttpInternalHealthRequest(healthRequest(publicReadToken), shared);
+    expect(deniedShared.status).toBe(401);
+    expect(deniedShared.headers.get("cache-control")).toBe("no-store");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["generate_inventory_report", {}],
+    ["generate_open_data_brief", {}],
+    ["generate_chatbot_readiness_report", {}],
+    ["generate_layer_action_plan", { serviceKey: "equipements", layerId: 5 }],
+  ] as const)("%s réserve l’écriture des rapports à stdio", async (name, args) => {
+    await callPublicTool(name, { ...args, writeOutput: true }, "FORBIDDEN");
   });
 
   it.each(["query_layer", "count_layer", "search_nearby"])("%s refuse un filtre trop long", async name => {

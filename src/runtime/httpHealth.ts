@@ -5,12 +5,7 @@
  *   informations exploitables pour la reconnaissance (uptime, stats cache,
  *   compteurs d'erreurs, etc.). Convient pour Better Stack / UptimeRobot.
  *
- * - `handleInternalHealth` : payload détaillé, **protégé par Bearer**.
- *   - Si `MCP_ADMIN_TOKEN` est défini, c'est le token attendu.
- *   - Sinon, fallback sur `MCP_PUBLIC_READ_TOKEN` (compromis « simple par
- *     défaut » documenté dans SECURITY.md).
- *   - Si aucun des deux n'est défini en environnement remote (Vercel /
- *     production), la route répond `401` plutôt que d'exposer les détails.
+ * - `handleInternalHealth` : diagnostic détaillé, réservé au Bearer admin dédié.
  *
  * Ne jamais inclure dans une réponse de health :
  * - la valeur d'un token, même tronqué ;
@@ -19,7 +14,7 @@
  * - une variable d'env brute autre que les flags non sensibles listés.
  */
 
-import { type AppConfig } from "../config.js";
+import { PUBLIC_HTTP_POLICY, type AppConfig } from "../config.js";
 import { SERVER_VERSION } from "./version.js";
 import { getArcgisHttpStats } from "../arcgis/httpClient.js";
 import { getLoggerStats } from "./logger.js";
@@ -45,7 +40,6 @@ function jsonResponse(status: number, body: unknown, extraHeaders: Record<string
  * révéler.
  */
 export function handlePublicHealth(cfg?: AppConfig): Response {
-  const publicOnly = cfg?.remote.publicOnly ?? true;
   const bearerRequired = cfg?.remote.publicReadToken !== undefined;
   return jsonResponse(200, {
     status: "ok",
@@ -53,7 +47,7 @@ export function handlePublicHealth(cfg?: AppConfig): Response {
     transport: "http" as const,
     serverVersion: SERVER_VERSION,
     mode: "public" as const,
-    publicOnly,
+    publicOnly: PUBLIC_HTTP_POLICY.publicOnly,
     bearerRequired,
   });
 }
@@ -62,37 +56,19 @@ export interface InternalHealthOptions {
   cfg: AppConfig;
 }
 
-/**
- * Health internal détaillé. Vérifie le Bearer (`MCP_ADMIN_TOKEN`, sinon
- * `MCP_PUBLIC_READ_TOKEN`) et retourne un payload riche orienté
- * exploitation.
- */
+/** Diagnostic détaillé avec authentification admin. */
 export async function handleInternalHealth(
   req: Request,
   options: InternalHealthOptions,
 ): Promise<Response> {
   const cfg = options.cfg;
-  const expected = cfg.remote.adminToken ?? cfg.remote.publicReadToken;
-  if (!expected) {
-    // En environnement remote, on refuse plutôt que d'exposer.
-    const isRemote =
-      process.env.VERCEL === "1" ||
-      process.env.VERCEL_ENV !== undefined ||
-      process.env.NODE_ENV === "production";
-    if (isRemote) {
-      return jsonResponse(
-        401,
-        {
-          status: "error",
-          error: "Authentification requise pour /api/health/internal.",
-        },
-        { "www-authenticate": 'Bearer realm="annecy-sig-mcp-admin"' },
-      );
-    }
-    // En local : on laisse passer pour le confort de dev — c'est documenté.
-  } else {
-    const auth = checkBearer(req, { expectedToken: expected });
-    if (!auth.ok && auth.response) return auth.response;
+  const expected = cfg.remote.adminToken;
+  if (!expected || expected === cfg.remote.publicReadToken || !checkBearer(req, { expectedToken: expected }).ok) {
+    return jsonResponse(
+      401,
+      { status: "error", error: "Authentification requise pour /api/health/internal." },
+      { "www-authenticate": 'Bearer realm="annecy-sig-mcp-admin"' },
+    );
   }
 
   const arcgis = getArcgisHttpStats();
@@ -106,8 +82,8 @@ export async function handleInternalHealth(
     serverVersion: SERVER_VERSION,
     uptimeMs: Date.now() - HEALTH_BOOTED_AT,
     config: {
-      publicOnly: cfg.remote.publicOnly,
-      internalToolsAllowed: cfg.remote.allowInternalTools,
+      publicOnly: PUBLIC_HTTP_POLICY.publicOnly,
+      internalToolsAllowed: PUBLIC_HTTP_POLICY.allowInternalTools,
       bearerRequired: cfg.remote.publicReadToken !== undefined,
       adminTokenConfigured: cfg.remote.adminToken !== undefined,
       maxResultLimit: cfg.maxResultLimit,

@@ -106,7 +106,7 @@ describe("V1.2 — /api/health/internal protégé", () => {
     expect(text).not.toContain(SMOKE_TOKEN);
   });
 
-  it("fallback MCP_PUBLIC_READ_TOKEN si MCP_ADMIN_TOKEN absent", async () => {
+  it("refuse le Bearer public si le Bearer admin est absent", async () => {
     process.env.MCP_PUBLIC_READ_TOKEN = SMOKE_TOKEN;
     delete process.env.MCP_ADMIN_TOKEN;
     const wrongAuth = await handleHttpInternalHealthRequest(
@@ -120,10 +120,7 @@ describe("V1.2 — /api/health/internal protégé", () => {
         headers: { authorization: `Bearer ${SMOKE_TOKEN}` },
       }),
     );
-    expect(ok.status).toBe(200);
-    const body = (await ok.json()) as Record<string, unknown>;
-    expect((body.config as Record<string, unknown>).bearerRequired).toBe(true);
-    expect((body.config as Record<string, unknown>).adminTokenConfigured).toBe(false);
+    expect(ok.status).toBe(401);
   });
 
   it("aucun token + environnement remote → 401", async () => {
@@ -137,7 +134,7 @@ describe("V1.2 — /api/health/internal protégé", () => {
     expect(res.status).toBe(401);
   });
 
-  it("aucun token + environnement local → 200 (compromis confort dev)", async () => {
+  it("aucun token + environnement local → 401", async () => {
     delete process.env.MCP_PUBLIC_READ_TOKEN;
     delete process.env.MCP_ADMIN_TOKEN;
     delete process.env.VERCEL;
@@ -145,6 +142,6 @@ describe("V1.2 — /api/health/internal protégé", () => {
     const res = await handleHttpInternalHealthRequest(
       new Request("http://localhost/api/health/internal"),
     );
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
   });
 });

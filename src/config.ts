@@ -40,6 +40,12 @@ function readEnvCsv(key: string): string[] | undefined {
     .filter(s => s.length > 0);
 }
 
+export const PUBLIC_HTTP_POLICY = {
+  publicOnly: true,
+  allowInternalTools: false,
+  defaultMode: "public",
+} as const;
+
 export interface AppConfig {
   annecySigBaseUrl: string;
   defaultResultLimit: number;
@@ -54,20 +60,9 @@ export interface AppConfig {
   allowedHost: string;
   /** Plafond rayon `search_nearby` (mètres), configurable via MAX_SEARCH_RADIUS_METERS. */
   maxSearchRadiusMeters: number;
-  /**
-   * Paramètres dédiés au transport HTTP distant (`api/mcp`). Ils n'ont **aucun
-   * effet** sur le bootstrap stdio local — ils sont lus par le handler HTTP
-   * pour décider du verrouillage public-only et de l'exposition (ou non) des
-   * outils internal.
-   */
+  /** Paramètres du transport HTTP public. */
   remote: {
-    /** Force `mode = "public"` côté serveur, refus explicite de `internal`. */
     publicOnly: boolean;
-    /**
-     * Autorise l'enregistrement des outils internal-only (travaux, dashboard
-     * interne) sur le transport HTTP. Faux par défaut — à n'activer que
-     * derrière une passerelle restricted authentifiée.
-     */
     allowInternalTools: boolean;
     /**
      * Token Bearer optionnel exigé sur `/api/mcp`.
@@ -78,11 +73,7 @@ export interface AppConfig {
      * Source unique de vérité côté serveur — jamais journalisé.
      */
     publicReadToken?: string;
-    /**
-     * Token admin facultatif protégeant `/api/health/internal`. Si absent,
-     * la route retombe sur `MCP_PUBLIC_READ_TOKEN` (compromis « simple par
-     * défaut » — voir SECURITY.md).
-     */
+    /** Identifiant dédié au diagnostic HTTP interne. */
     adminToken?: string;
     /** Origines CORS autorisées. `["*"]` (défaut) → comportement historique. */
     corsAllowedOrigins: string[];
@@ -139,11 +130,8 @@ export function loadConfig(): AppConfig {
     allowedHost,
     maxSearchRadiusMeters: Math.max(100, maxSearchRadiusMeters),
     remote: {
-      // Le HTTP distant doit être public-only par défaut. On accepte de
-      // désactiver le verrou via `REMOTE_PUBLIC_ONLY=false` mais c'est très
-      // explicite côté Ops.
-      publicOnly: readEnvBool("REMOTE_PUBLIC_ONLY", true),
-      allowInternalTools: readEnvBool("REMOTE_ALLOW_INTERNAL_TOOLS", false),
+      publicOnly: PUBLIC_HTTP_POLICY.publicOnly,
+      allowInternalTools: PUBLIC_HTTP_POLICY.allowInternalTools,
       publicReadToken: readEnvOptionalString("MCP_PUBLIC_READ_TOKEN"),
       adminToken: readEnvOptionalString("MCP_ADMIN_TOKEN"),
       corsAllowedOrigins,

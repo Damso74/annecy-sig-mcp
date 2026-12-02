@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v3";
-import type { AppConfig } from "./config.js";
+import { PUBLIC_HTTP_POLICY, type AppConfig } from "./config.js";
 import { modeSchema } from "./utils/validation.js";
 import { isAppError, AppError } from "./utils/errors.js";
 import { runListServices } from "./tools/listServices.js";
@@ -51,7 +51,7 @@ export interface AnnecySigMcpRuntimeOptions {
    * (`generate_internal_dashboard_brief`, `list_current_works`, `list_late_works`).
    * Défaut : `true` (compat stdio local historique).
    *
-   * En transport HTTP public, on doit le mettre à `false` explicitement.
+   * Le transport HTTP force cette option à `false`.
    */
   allowInternalTools?: boolean;
   /**
@@ -163,6 +163,7 @@ export function registerAnnecySigTools(
   const options: Required<AnnecySigMcpRuntimeOptions> = {
     ...DEFAULT_RUNTIME_OPTIONS,
     ...runtimeOptions,
+    ...(runtimeOptions?.transport === "http" ? PUBLIC_HTTP_POLICY : {}),
   };
   // Si publicOnly est forcé, on aligne le mode par défaut sur public quoi
   // qu'il arrive — pas de fenêtre d'élévation.
@@ -685,8 +686,14 @@ export function registerAnnecySigTools(
     ),
   );
 
+  const resolveReportMode = (args: { mode?: "public" | "internal"; writeOutput?: boolean }) => {
+    if (options.transport === "http" && args.writeOutput) {
+      throw new AppError("FORBIDDEN", "L’écriture de rapports est réservée au transport stdio.");
+    }
+    return resolveEffectiveMode(args.mode, cfg, options);
+  };
   const formatSchema = z.enum(["json", "markdown"]).optional();
-  const writeOutputSchema = z.boolean().optional().describe("Si true, écrit aussi le rapport dans outputs/.");
+  const writeOutputSchema = z.boolean().optional().describe("Écriture du rapport dans outputs/ en stdio local.");
 
   server.registerTool(
     "generate_inventory_report",
@@ -717,7 +724,7 @@ export function registerAnnecySigTools(
       args => ({ mode: args.mode }),
       async args => {
         try {
-          const mode = resolveEffectiveMode(args.mode, cfg, options);
+          const mode = resolveReportMode(args);
           const format = args.format === "json" ? "json" : "markdown";
           const r = await runGenerateInventoryReport(cfg, {
             mode,
@@ -767,7 +774,7 @@ export function registerAnnecySigTools(
       args => ({ mode: args.mode }),
       async args => {
         try {
-          const mode = resolveEffectiveMode(args.mode, cfg, options);
+          const mode = resolveReportMode(args);
           const format = args.format === "json" ? "json" : "markdown";
           const r = await runGenerateOpenDataBrief(cfg, {
             mode,
@@ -818,7 +825,7 @@ export function registerAnnecySigTools(
       args => ({ mode: args.mode }),
       async args => {
         try {
-          const mode = resolveEffectiveMode(args.mode, cfg, options);
+          const mode = resolveReportMode(args);
           const format = args.format === "json" ? "json" : "markdown";
           const r = await runGenerateChatbotReadinessReport(cfg, {
             mode,
@@ -892,7 +899,7 @@ export function registerAnnecySigTools(
       args => ({ serviceKey: args.serviceKey, layerId: args.layerId, mode: args.mode }),
       async args => {
         try {
-          const mode = resolveEffectiveMode(args.mode, cfg, options);
+          const mode = resolveReportMode(args);
           const format = args.format === "json" ? "json" : "markdown";
           const r = await runGenerateLayerActionPlan(cfg, {
             serviceKey: args.serviceKey,
