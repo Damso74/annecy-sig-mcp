@@ -49,9 +49,12 @@ C'est par ici, pas besoin de cloner le dépôt :
                                             └────────────────────┘
 ```
 
-- **Transport HTTP** (`api/mcp.ts`, `api/health.ts`) : runtime Vercel, public-only, Bearer obligatoire.
+- **Transport HTTP** (`api/`, `src/runtime/`) — routes publiques, diagnostic admin, CORS et quotas.
 - **Transport stdio** (`src/index.ts`) : usage local DSI avec mode `internal` activable.
-- **Cœur partagé** (`src/server.ts`, `src/tools/*`, `src/registry.ts`) : 100 % du code métier.
+- **Outils MCP** (`src/server.ts`, `src/tools/`) — schémas d’entrée, droits par transport et fonctions métier.
+- **Catalogue** (`src/registry.ts`, `src/registry.fields.generated.ts`) — couches, visibilité et champs autorisés.
+- **Accès ArcGIS** (`src/arcgis/`) — URLs, requêtes GET, cache et normalisation des réponses.
+- **Inventaires et contrats** (`src/inventory/`, `src/contracts/`, `schemas/`) — échantillonnage, diagnostics et schémas JSON.
 
 Le registre (`src/registry.ts`) est **autoritaire** sur ce qui est exposé. Il
 est tenu à jour par le script `scripts/sync-registry-from-arcgis.ts`
@@ -64,17 +67,21 @@ en CI (cron `check:registry`).
 git clone https://github.com/Damso74/annecy-sig-mcp.git
 cd annecy-sig-mcp
 npm ci
-cp .env.example .env   # ajuster ANNECY_SIG_BASE_URL et DEFAULT_MODE si besoin
 npm run build
+npm test
 ```
 
-Pré-requis : **Node.js ≥ 20**.
+Utilisez **Node.js 24 LTS** pour le lancement et les tests. `npm start`
+démarre le serveur en stdio et attend des messages MCP sur l’entrée standard.
+Pour un client MCP, configurez `node` avec le chemin absolu de `dist/index.js`.
 
 ## 3. Configuration MCP (stdio local)
 
 Voir le modèle prêt à coller : [`examples/cursor-mcp-config.json`](examples/cursor-mcp-config.json) (Windows + macOS/Linux).
 
-Variables d'environnement minimales :
+Le mode par défaut est `public`. Pour personnaliser les réglages, configurez
+les variables dans le client MCP. En terminal, `node --env-file .env dist/index.js`
+charge explicitement un fichier `.env` local.
 
 ```env
 ANNECY_SIG_BASE_URL=https://portailsig.annecy.fr/server/rest/services
@@ -116,6 +123,16 @@ activer les tests réseau (désactivés par défaut).
 
 Détail complet, modèle de menace et procédure de divulgation responsable :
 [`SECURITY.md`](SECURITY.md).
+
+### Risques ouverts
+
+| Risque | Fichiers |
+| --- | --- |
+| `where` repose sur des motifs interdits. Les champs du prédicat public restent à typer et à filtrer par couche. | [`validation.ts`](src/utils/validation.ts), [`queryLayer.ts`](src/tools/queryLayer.ts) |
+| Le corps HTTP est lu avant le délai global. Le délai de réponse n’annule pas le traitement ArcGIS. | [`httpHandler.ts`](src/runtime/httpHandler.ts), [`httpClient.ts`](src/arcgis/httpClient.ts) |
+| Le quota Redis dissocie incrément et expiration, et laisse passer les appels en cas de panne. Le quota mémoire s’applique par instance. | [`rateLimit.ts`](src/runtime/rateLimit.ts) |
+| Les erreurs amont peuvent remonter dans les réponses et le diagnostic. Les champs de journalisation restent à borner. | [`client.ts`](src/arcgis/client.ts), [`httpClient.ts`](src/arcgis/httpClient.ts), [`server.ts`](src/server.ts), [`logger.ts`](src/runtime/logger.ts) |
+| Les entrées expirées du cache ArcGIS restent en mémoire jusqu’au remplacement de la même URL ou à la remise à zéro du cache. | [`httpClient.ts`](src/arcgis/httpClient.ts) |
 
 ## 6. Documentation
 
@@ -178,12 +195,9 @@ Variables d'environnement à configurer dans **Project → Settings → Environm
 | Variable | Valeur recommandée | Remarque |
 | --- | --- | --- |
 | `ANNECY_SIG_BASE_URL` | `https://portailsig.annecy.fr/server/rest/services` | Allowlist d'hôte |
-| `DEFAULT_MODE` | `public` | Mode par défaut HTTP |
 | `CONTRACT_POLICY` | `warn` | `strict` casserait les rapports en prod |
-| `REMOTE_PUBLIC_ONLY` | `true` | **Ne jamais désactiver** sur l'URL publique |
-| `REMOTE_ALLOW_INTERNAL_TOOLS` | `false` | Garde les outils travaux internal invisibles |
 | `MCP_PUBLIC_READ_TOKEN` | `openssl rand -hex 32` | Sans valeur → auth désactivée |
-| `MCP_ADMIN_TOKEN` | `openssl rand -hex 32` | Optionnel — protège `/api/health/internal`. Fallback : `MCP_PUBLIC_READ_TOKEN`. |
+| `MCP_ADMIN_TOKEN` | Valeur dédiée | Requis pour accéder à `/api/health/internal`, distinct de l’accès de lecture publique. |
 | `PUBLIC_WORK_ID_SALT` | `openssl rand -hex 32` | **Obligatoire en prod** : sel SHA-256 pour ID opaque |
 | `MAX_RESULT_LIMIT` | `1000` | Plafond résultats |
 | `MAX_SEARCH_RADIUS_METERS` | `5000` | Plafond rayon `search_nearby` |
@@ -206,7 +220,8 @@ seulement `status`, `serverVersion`, `mode`, `publicOnly`, `bearerRequired`.
 
 Healthcheck **internal détaillé** (uptime, stats cache, compteurs outils,
 config opérationnelle) : `GET /api/health/internal`, **protégé par Bearer**
-(`MCP_ADMIN_TOKEN`, fallback `MCP_PUBLIC_READ_TOKEN`).
+admin dédié (`MCP_ADMIN_TOKEN`). Le périmètre HTTP MCP est toujours public.
+L’option `writeOutput` est réservée au transport stdio.
 
 ## 8.1 Données et responsabilité
 

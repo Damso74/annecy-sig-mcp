@@ -112,9 +112,10 @@ est **strictement plus restreinte** que le stdio local :
 
 | Aspect | Stdio local | HTTP distant (Vercel) |
 | --- | --- | --- |
-| Mode `internal` | Autorisé selon `DEFAULT_MODE` | **Refusé explicitement** (verrou `REMOTE_PUBLIC_ONLY=true`) |
-| Outils `*_works` / `dashboard` | Enregistrés | **Non enregistrés** par défaut (`REMOTE_ALLOW_INTERNAL_TOOLS=false`) |
-| Auth | Aucune (process child Cursor) | **Bearer token obligatoire** via `MCP_PUBLIC_READ_TOKEN` |
+| Mode `internal` | Autorisé selon `DEFAULT_MODE` | Refusé |
+| Outils travaux internes et dashboard | Enregistrés | Masqués |
+| Auth | Aucune (processus enfant du client MCP) | Bearer requis si `MCP_PUBLIC_READ_TOKEN` est configuré |
+| Écriture de rapports | Autorisée via `writeOutput` | Refusée |
 | Réseau | Stdio (process) | HTTPS (Vercel function, runtime nodejs20.x) |
 | Logs | stderr uniquement (stdout réservé MCP) | `console.error` (stderr) côté serveur Vercel — jamais renvoyé au client |
 | `mode=restricted` | Non implémenté | Non implémenté (à arbitrer dans une release ultérieure) |
@@ -123,7 +124,7 @@ est **strictement plus restreinte** que le stdio local :
 
 | Surface | Hardening |
 | --- | --- |
-| Transport HTTP `/api/mcp` | `publicOnly=true` par défaut, refus explicite `mode=internal`, Bearer obligatoire si `MCP_PUBLIC_READ_TOKEN` défini |
+| Transport HTTP `/api/mcp` | Périmètre public imposé dans le registre des outils, Bearer requis si `MCP_PUBLIC_READ_TOKEN` est configuré |
 | URLs ArcGIS | `assertArcgisUrl` : HTTPS, hôte `portailsig.annecy.fr` uniquement, préfixe `ANNECY_SIG_BASE_URL`, méthode GET uniquement |
 | Champs ArcGIS | Allowlist par couche (`registry.fields.generated.ts`), filtrage des champs sensibles avant exposition (mode public) |
 | Travaux | Couche `travaux/3` : `publicFields = []` ; outils internes (`list_current_works`, `list_late_works`, `generate_internal_dashboard_brief`) **jamais** enregistrés sur le remote public |
@@ -137,10 +138,8 @@ est **strictement plus restreinte** que le stdio local :
   explicite : *« Le transport HTTP public n'autorise pas le mode internal.
   Utiliser le MCP local stdio ou une future passerelle restricted validée
   DSI. »*
-- L'enregistrement des outils internal-only est conditionné à
-  `REMOTE_ALLOW_INTERNAL_TOOLS=true` (défaut `false`) — à n'activer que
-  derrière une passerelle restricted authentifiée, **non implémentée dans
-  cette release**.
+- Le transport stdio local est le point d’accès aux outils internes et aux
+  exports de rapports.
 - L'auth Bearer (`MCP_PUBLIC_READ_TOKEN`) compare en *constant time* et
   n'est jamais journalisée.
 - `/api/health` ne fait **aucun appel** vers le portail SIG — c'est un
@@ -345,10 +344,9 @@ V1.2 ajoute des verrous opérationnels autour du système Bearer existant
 
 - `/api/health/internal` (protégé) expose `uptimeMs`, stats cache ArcGIS,
   compteurs outils, état du rate limiter et flags de configuration non
-  sensibles. Auth Bearer obligatoire :
-  - `MCP_ADMIN_TOKEN` si défini (recommandé en prod) ;
-  - sinon fallback `MCP_PUBLIC_READ_TOKEN` ;
-  - sinon, en environnement remote / prod, l'endpoint répond 401.
+  sensibles. L’accès exige `MCP_ADMIN_TOKEN`, avec une valeur distincte de
+  `MCP_PUBLIC_READ_TOKEN`. La route répond `401` si l’accès admin est absent,
+  invalide ou partagé avec la lecture publique.
 
   Aucun secret (token, valeur attendue, env brute) n'est jamais exposé
   dans cette réponse — y compris pas de hash partiel.
