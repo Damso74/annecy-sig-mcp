@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { loadConfig } from "../src/config.js";
@@ -95,10 +95,25 @@ describe("V1.2 — withToolTracing branché côté server.ts", () => {
       });
       expect(r.isError).toBe(true);
       const after = getLoggerStats();
-      expect(after.toolErrorsTotal).toBeGreaterThan(beforeErrors);
+      expect(after.toolErrorsTotal).toBe(beforeErrors + 1);
     } finally {
       await client.close();
       await server.close();
+    }
+  });
+
+  it("journalise un code stable et omet un identifiant hors registre", async () => {
+    const serviceKey = "service-synthetique";
+    const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, server } = await connectInMemory();
+    try {
+      await client.callTool({ name: "query_layer", arguments: { serviceKey, layerId: 5 } });
+      expect(stderr.mock.calls.flat().join("")).toContain('"code":"NOT_FOUND"');
+      expect(stderr.mock.calls.flat().join("")).not.toContain(serviceKey);
+    } finally {
+      await client.close();
+      await server.close();
+      stderr.mockRestore();
     }
   });
 

@@ -23,6 +23,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { logger } from "./logger.js";
 
 export interface RateLimitState {
   count: number;
@@ -111,18 +112,9 @@ export class UpstashRedisRateLimitStore implements RateLimitStore {
       }
       signal?.throwIfAborted();
       return { count: result[0], resetAt: Date.now() + result[1] };
-    } catch (e) {
+    } catch {
       signal?.throwIfAborted();
-      // Fail-open : ne pas bloquer le service si Upstash est en panne.
-      // eslint-disable-next-line no-console
-      console.error(
-        JSON.stringify({
-          ts: new Date().toISOString(),
-          level: "warn",
-          event: "rate_limit.store_error",
-          message: e instanceof Error ? e.message : String(e),
-        }),
-      );
+      logger.warn("rate_limit.store_error");
       return { count: 1, resetAt: Date.now() + windowMs };
     }
   }

@@ -108,6 +108,24 @@ describe("Frontières de sécurité HTTP", () => {
     expect(result.isError).not.toBe(true);
     expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get("where")).toBe(`${field} = 'Banc d''essai'`);
   });
+
+  it("renvoie un code stable quand ArcGIS fournit un diagnostic libre", async () => {
+    const detail = "Diagnostic synthétique du serveur amont";
+    fetchMock.mockResolvedValueOnce(Response.json({ error: { code: 400, message: detail } }));
+    const result = await callPublicTool("count_layer", { serviceKey: "equipements", layerId: 5 });
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      error: { code: "ARCGIS_ERROR", message: "Le service ArcGIS n’a pas pu répondre." },
+    });
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(detail);
+  });
+
+  it("renvoie le même format pour une erreur de validation du SDK", async () => {
+    const result = await callPublicTool("list_services", { mode: "exemple-invalide" });
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      error: { code: "VALIDATION_ERROR", message: "Paramètres invalides." },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("Frontière réseau ArcGIS", () => {

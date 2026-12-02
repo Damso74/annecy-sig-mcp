@@ -22,9 +22,9 @@ async function arcgisGet(url: string, cfg: AppConfig): Promise<unknown> {
 
 function assertNoArcgisError(body: unknown, context: string): void {
   if (body && typeof body === "object" && "error" in body) {
-    const e = (body as { error?: { message?: string; code?: number } }).error;
-    throw new AppError("ARCGIS_ERROR", e?.message ?? "Erreur ArcGIS.", {
-      details: { code: e?.code, context },
+    const code = (body as { error?: { code?: number } }).error?.code;
+    throw new AppError("ARCGIS_ERROR", "Erreur signalée par ArcGIS.", {
+      details: { code: Number.isSafeInteger(code) ? code : undefined, context },
     });
   }
 }
@@ -49,12 +49,7 @@ export async function getLayerMetadata(
 }
 
 function parseQueryBody(body: unknown, format: "geojson" | "json"): ParsedQueryResult {
-  if (body && typeof body === "object" && "error" in body) {
-    const e = (body as { error?: { message?: string; code?: number } }).error;
-    throw new AppError("ARCGIS_ERROR", e?.message ?? "Erreur query ArcGIS.", {
-      details: { code: e?.code },
-    });
-  }
+  assertNoArcgisError(body, "query");
   if (format === "geojson" && body && typeof body === "object") {
     const fc = body as GeoJSONFeatureCollection;
     if (fc.type === "FeatureCollection" && Array.isArray(fc.features)) {
@@ -68,11 +63,6 @@ function parseQueryBody(body: unknown, format: "geojson" | "json"): ParsedQueryR
     }
   }
   const q = body as EsriQueryResponse;
-  if (q.error) {
-    throw new AppError("ARCGIS_ERROR", q.error.message ?? "Erreur query ArcGIS.", {
-      details: { code: q.error.code },
-    });
-  }
   const feats = q.features ?? [];
   return {
     formatUsed: "json",
@@ -152,11 +142,9 @@ export async function countLayerRequest(
     returnGeometry: false,
   };
   const url = layerQueryUrl(cfg.annecySigBaseUrl, servicePath, layerId, params, "json");
-  const body = (await arcgisGet(url, cfg)) as { count?: number; error?: { message?: string } };
-  if (body.error) {
-    throw new AppError("ARCGIS_ERROR", body.error.message ?? "Erreur count ArcGIS.", {});
-  }
-  if (typeof body.count !== "number") {
+  const body = (await arcgisGet(url, cfg)) as { count?: number } | null;
+  assertNoArcgisError(body, "count");
+  if (typeof body?.count !== "number") {
     throw new AppError("ARCGIS_ERROR", "Réponse count ArcGIS invalide.", {});
   }
   return body.count;

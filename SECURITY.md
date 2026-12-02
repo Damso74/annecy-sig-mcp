@@ -301,11 +301,11 @@ V1.2 ajoute des verrous opérationnels autour du système Bearer existant
   }
   ```
 
-- L'IP n'est **jamais** renvoyée au client. Dans les logs, elle est tronquée
-  / hashée (`redactIp`).
+- L’IP sert au calcul du quota. Elle est omise des réponses et des journaux.
 - `OPTIONS` n'est jamais rate-limité.
-- Le rate limit est évalué **avant** l'auth Bearer pour limiter le brute
-  force sur le token.
+- Les quotas IP et global s’appliquent avant l’authentification. Après celle-ci,
+  le corps JSON est lu une fois, avec un plafond de 256 Kio, puis chaque appel
+  lourd du lot consomme son quota horaire.
 - Backend par défaut : in-memory (`InMemoryRateLimitStore`), suffisant en
   local et acceptable en single-instance Vercel. Pour multi-instance,
   configurer Upstash Redis via `UPSTASH_REDIS_REST_URL` /
@@ -318,7 +318,9 @@ V1.2 ajoute des verrous opérationnels autour du système Bearer existant
 - `MCP_REQUEST_TIMEOUT_MS` (défaut 25 000) — timeout global d'une requête
   `/api/mcp`. En cas de dépassement, réponse JSON-RPC `-32030` (`Request
   timeout`) HTTP 504.
-- `MCP_HEAVY_TOOL_TIMEOUT_MS` (défaut 20 000) — appliqué aux outils lourds.
+- `MCP_HEAVY_TOOL_TIMEOUT_MS` (défaut 20 000) — borne le budget depuis l’entrée
+  HTTP pour les outils lourds. L’expiration annule la lecture du corps et les
+  appels ArcGIS en cours.
 - `ARCGIS_TIMEOUT_MS` reste le timeout unitaire des appels ArcGIS et n'est
   **pas** modifié.
 
@@ -365,11 +367,10 @@ V1.2 ajoute des verrous opérationnels autour du système Bearer existant
 
 ### 14.5 Logs sanitisés
 
-- `runtime/logger.ts` redacte automatiquement toute occurrence de
-  `Authorization: ...`, `Bearer ...`, `token=...` ou séquence longue
-  ressemblant à un secret avant écriture sur stderr.
-- Les coordonnées éventuellement loguées sont arrondies à 3 décimales via
-  `roundCoord`. La pratique recommandée reste de ne pas les logger.
+- `src/runtime/logger.ts` écrit des événements structurés sur stderr. Les traces
+  gardent les codes stables et les références de couches autorisées. Le texte des
+  exceptions, les en-têtes, les IP et les coordonnées sont omis.
+- Les erreurs HTTP MCP utilisent des codes stables et des messages génériques.
 - `withToolTracing` est appliqué à **tous** les outils MCP (registration
   côté `src/server.ts`) — `toolCallsTotal`, `toolErrorsTotal`,
   `lastToolErrorMessage` (sanitisé) sont disponibles côté

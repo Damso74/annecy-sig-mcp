@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v3";
 import { PUBLIC_HTTP_POLICY, type AppConfig } from "./config.js";
 import { layerFiltersSchema, modeSchema } from "./utils/validation.js";
-import { isAppError, AppError } from "./utils/errors.js";
+import { isAppError, AppError, errorMessages } from "./utils/errors.js";
 import { runListServices } from "./tools/listServices.js";
 import { runListLayers } from "./tools/listLayers.js";
 import { runDescribeLayer } from "./tools/describeLayer.js";
@@ -83,13 +83,12 @@ function jsonErr(e: unknown) {
       content: [{ type: "text" as const, text: JSON.stringify({ error: e.toJSON() }, null, 2) }],
     };
   }
-  const message = e instanceof Error ? e.message : String(e);
   return {
     isError: true as const,
     content: [
       {
         type: "text" as const,
-        text: JSON.stringify({ error: { code: "INTERNAL_ERROR", message } }, null, 2),
+        text: JSON.stringify({ error: { code: "INTERNAL_ERROR", message: errorMessages.INTERNAL_ERROR } }, null, 2),
       },
     ],
   };

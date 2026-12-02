@@ -1,5 +1,5 @@
 import type { AppConfig } from "../config.js";
-import { AppError } from "../utils/errors.js";
+import { AppError, isAppError } from "../utils/errors.js";
 import { assertArcgisUrl } from "./urls.js";
 
 /**
@@ -93,7 +93,7 @@ export const networkArcgisHttpClient: ArcgisHttpClient = {
         lastArcgisErrorAt = Date.now();
         lastArcgisErrorMessage = `HTTP ${res.status}`;
         void res.body?.cancel().catch(() => {});
-        throw new AppError("ARCGIS_ERROR", `ArcGIS HTTP ${res.status} sur ${url.split("?")[0]}`, {
+        throw new AppError("ARCGIS_ERROR", `ArcGIS HTTP ${res.status}`, {
           details: { status: res.status },
           hint: "Vérifier la disponibilité du portail SIG.",
         });
@@ -109,9 +109,10 @@ export const networkArcgisHttpClient: ArcgisHttpClient = {
           hint: "Réduire le volume demandé ou augmenter ARCGIS_TIMEOUT_MS.",
         });
       }
+      if (isAppError(error)) throw error;
       lastArcgisErrorAt = Date.now();
-      lastArcgisErrorMessage = error instanceof Error ? error.message : String(error);
-      throw error;
+      lastArcgisErrorMessage = "Erreur de transport ArcGIS.";
+      throw new AppError("ARCGIS_ERROR", lastArcgisErrorMessage, { cause: error });
     } finally {
       clearTimeout(timeout);
     }
@@ -125,9 +126,7 @@ export const networkArcgisHttpClient: ArcgisHttpClient = {
     } catch {
       lastArcgisErrorAt = Date.now();
       lastArcgisErrorMessage = "non-JSON response";
-      throw new AppError("ARCGIS_ERROR", "Réponse ArcGIS non JSON.", {
-        details: { snippet: text.slice(0, 200) },
-      });
+      throw new AppError("ARCGIS_ERROR", "Réponse ArcGIS non JSON.");
     }
   },
 };

@@ -1,4 +1,5 @@
 import type { ZodTypeAny } from "zod/v3";
+import { logger } from "../runtime/logger.js";
 
 /**
  * Helper de validation contractuelle (V0.8 / V0.9).
@@ -86,11 +87,7 @@ export function validateContract<T>(schema: ZodTypeAny, payload: T, contractName
     case "strict":
       throw new ContractViolationError(contractName, issues);
     case "warn":
-      // stderr uniquement — JAMAIS stdout (transport stdio MCP).
-      console.error(
-        `[contracts] ${contractName} : ${issues.length} écart(s) détecté(s) — payload renvoyé tel quel.`,
-        issues.slice(0, 3),
-      );
+      logger.warn("contract.invalid", { code: "VALIDATION_ERROR", issueCount: issues.length });
       return payload;
     case "silent":
       return payload;

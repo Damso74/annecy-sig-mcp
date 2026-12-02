@@ -30,6 +30,8 @@
  */
 
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import { errorMessages, toolErrorCode } from "../utils/errors.js";
 import { loadConfig, PUBLIC_HTTP_POLICY, type AppConfig } from "../config.js";
 import { assertConfigLimits } from "../utils/validation.js";
 import { createAnnecySigMcpServer } from "../server.js";
@@ -41,7 +43,6 @@ import {
   getClientIp,
   getRateLimitStore,
   HEAVY_TOOL_NAMES,
-  redactIp,
 } from "./rateLimit.js";
 import { handleInternalHealth, handlePublicHealth } from "./httpHealth.js";
 import { logger, warnIfPublicTokenMissing } from "./logger.js";
@@ -142,6 +143,19 @@ const MAX_REQUEST_BYTES = 256 * 1024;
 
 function rpcError(status: number, code: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status });
+}
+
+function publicRpcMessage(message: JSONRPCMessage): JSONRPCMessage {
+  if ("error" in message) {
+    const { code } = message.error;
+    return { ...message, error: { code, message: "Requête MCP refusée." } };
+  }
+  if ("result" in message && message.result.isError === true) {
+    const code = toolErrorCode(message.result);
+    const text = JSON.stringify({ error: { code, message: errorMessages[code] } });
+    return { ...message, result: { isError: true, content: [{ type: "text", text }] } };
+  }
+  return message;
 }
 
 function hasJsonRpcHeaders(req: Request): boolean {
@@ -270,7 +284,7 @@ export async function handleHttpMcpRequest(
           heavyToolPerHour: cfg.remote.rateLimitHeavyToolPerHour,
         }, { ip, signal });
         if (!decision.ok && decision.retryAfterSeconds !== undefined) {
-          logger.warn("rate_limit.blocked", { ip: redactIp(ip), reason: decision.reason });
+          logger.warn("rate_limit.blocked", { reason: decision.reason });
           return buildRateLimitedResponse(decision.retryAfterSeconds);
         }
       }
@@ -294,7 +308,7 @@ export async function handleHttpMcpRequest(
         for (const name of heavyCalls) {
           const decision = await evaluateHeavyToolRateLimit(store, cfg.remote.rateLimitHeavyToolPerHour, { ip, toolName: name, signal });
           if (!decision.ok && decision.retryAfterSeconds !== undefined) {
-            logger.warn("rate_limit.blocked", { ip: redactIp(ip), reason: decision.reason, tool: name });
+            logger.warn("rate_limit.blocked", { reason: decision.reason, tool: name });
             return buildRateLimitedResponse(decision.retryAfterSeconds);
           }
         }
@@ -307,16 +321,22 @@ export async function handleHttpMcpRequest(
         enableJsonResponse: true,
         maxRequestBodySize: MAX_REQUEST_BYTES,
       });
-      transport.onerror = err => logger.error("transport.error", { message: err.message });
+      transport.onerror = () => logger.error("transport.error");
+      const send = transport.send.bind(transport);
+      transport.send = (message, options) => send(publicRpcMessage(message), options);
       try {
         await server.connect(transport);
         signal.throwIfAborted();
-        return await transport.handleRequest(req, { parsedBody });
+        const response = await transport.handleRequest(req, { parsedBody });
+        if (!response.ok && response.headers.get("content-type")?.includes("application/json")) {
+          return Response.json(publicRpcMessage(await response.json() as JSONRPCMessage), response);
+        }
+        return response;
       } finally {
         await server.close().catch(() => {});
       }
-    } catch (error) {
-      if (!signal.aborted) logger.error("mcp.handler_error", { message: error instanceof Error ? error.message : String(error) });
+    } catch {
+      if (!signal.aborted) logger.error("mcp.handler_error");
       return rpcError(500, -32603, "Erreur interne du serveur MCP HTTP.");
     }
   });

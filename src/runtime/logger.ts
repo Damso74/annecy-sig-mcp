@@ -17,10 +17,11 @@
  *
  * Compteurs runtime (`getLoggerStats`) exposés via `/api/health/internal`.
  *
- * Aucune fuite de PII : les coordonnées ne doivent pas y apparaître brutes
- * (utiliser `roundCoord`), les IPs sont hashées (`redactIp` côté rateLimit),
- * et `sanitizeMessage` retire tout en-tête `Authorization` / Bearer / token.
+ * Les événements n'acceptent que des champs de diagnostic structurés.
  */
+
+import { isServiceKeyAllowed } from "../registry.js";
+import { errorCode, errorMessages, toolErrorCode, type ErrorCode } from "../utils/errors.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -74,42 +75,57 @@ export function roundCoord(n: number | undefined): number | undefined {
   return Math.round(n * 1000) / 1000;
 }
 
-function emit(level: LogLevel, event: string, payload: Record<string, unknown>): void {
-  const safe: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(payload)) {
-    if (typeof v === "string" && (k === "message" || k === "error")) {
-      safe[k] = sanitizeMessage(v);
-    } else {
-      safe[k] = v;
-    }
-  }
-  const line = JSON.stringify({
+type LogFields = {
+  tool?: string;
+  serviceKey?: string;
+  layerId?: number;
+  mode?: "public" | "internal";
+  latencyMs?: number;
+  code?: ErrorCode;
+  status?: "ok" | "tool-error";
+  reason?: string;
+  publicOnly?: boolean;
+  issueCount?: number;
+};
+
+const logReasons = new Set([
+  "missing", "invalid", "empty", "wrong-scheme", "ip-per-minute", "global-per-minute", "heavy-tool-per-hour",
+]);
+
+function emit(level: LogLevel, event: string, fields: LogFields): void {
+  const { tool, serviceKey, layerId, mode, latencyMs, code, status, reason, publicOnly, issueCount } = fields;
+  console.error(JSON.stringify({
     ts: new Date().toISOString(),
     level,
     event,
-    ...safe,
-  });
-  // stderr-only — protège stdio MCP.
-  // eslint-disable-next-line no-console
-  console.error(line);
+    tool,
+    serviceKey: serviceKey && isServiceKeyAllowed(serviceKey) ? serviceKey : undefined,
+    layerId: Number.isSafeInteger(layerId) ? layerId : undefined,
+    mode: mode === "public" || mode === "internal" ? mode : undefined,
+    latencyMs: Number.isFinite(latencyMs) ? latencyMs : undefined,
+    code: code && Object.hasOwn(errorMessages, code) ? code : undefined,
+    status: status === "ok" || status === "tool-error" ? status : undefined,
+    reason: reason && logReasons.has(reason) ? reason : undefined,
+    publicOnly: typeof publicOnly === "boolean" ? publicOnly : undefined,
+    issueCount: Number.isSafeInteger(issueCount) ? issueCount : undefined,
+  }));
 }
 
 export const logger = {
-  debug(event: string, payload: Record<string, unknown> = {}): void {
+  debug(event: string, payload: LogFields = {}): void {
     if (process.env.LOG_LEVEL === "debug") emit("debug", event, payload);
   },
-  info(event: string, payload: Record<string, unknown> = {}): void {
+  info(event: string, payload: LogFields = {}): void {
     emit("info", event, payload);
   },
-  warn(event: string, payload: Record<string, unknown> = {}): void {
+  warn(event: string, payload: LogFields = {}): void {
     emit("warn", event, payload);
   },
-  error(event: string, payload: Record<string, unknown> = {}): void {
-    if (event.startsWith("tool.")) {
+  error(event: string, payload: LogFields = {}): void {
+    if (event === "tool.error") {
       toolErrorsTotal++;
       lastToolErrorAt = Date.now();
-      const m = payload.message;
-      if (typeof m === "string") lastToolErrorMessage = sanitizeMessage(m);
+      lastToolErrorMessage = errorMessages[payload.code ?? "INTERNAL_ERROR"];
     }
     emit("error", event, payload);
   },
@@ -132,52 +148,19 @@ export async function withToolTracing<T>(
 ): Promise<T> {
   const startedAt = Date.now();
   toolCallsTotal++;
-  const sanitisedCtx: Record<string, unknown> = {
-    ...(ctx.serviceKey ? { serviceKey: ctx.serviceKey } : {}),
-    ...(ctx.layerId !== undefined ? { layerId: ctx.layerId } : {}),
-    ...(ctx.mode ? { mode: ctx.mode } : {}),
-    ...(ctx.lat !== undefined ? { lat: roundCoord(ctx.lat) } : {}),
-    ...(ctx.lon !== undefined ? { lon: roundCoord(ctx.lon) } : {}),
-  };
+  const trace: LogFields = { tool: toolName, serviceKey: ctx.serviceKey, layerId: ctx.layerId };
+  if (ctx.mode === "public" || ctx.mode === "internal") trace.mode = ctx.mode;
   try {
     const result = await fn();
     const latencyMs = Date.now() - startedAt;
     if (typeof result === "object" && result !== null && (result as { isError?: boolean }).isError === true) {
-      // L'outil a renvoyé un AppError sérialisé via `jsonErr()`.
-      toolErrorsTotal++;
-      lastToolErrorAt = Date.now();
-      // On ne plonge pas dans le payload pour extraire l'erreur ; le code de
-      // l'outil sait déjà la log si nécessaire. On marque juste l'événement.
-      logger.error("tool.error", {
-        tool: toolName,
-        ...sanitisedCtx,
-        latencyMs,
-        status: "tool-error",
-      });
+      logger.error("tool.error", { ...trace, latencyMs, status: "tool-error", code: toolErrorCode(result) });
       return result;
     }
-    logger.info("tool.exec", {
-      tool: toolName,
-      ...sanitisedCtx,
-      latencyMs,
-      status: "ok",
-    });
+    logger.info("tool.exec", { ...trace, latencyMs, status: "ok" });
     return result;
   } catch (e) {
-    const code =
-      e !== null &&
-      typeof e === "object" &&
-      "code" in e &&
-      typeof (e as { code?: unknown }).code === "string"
-        ? (e as { code: string }).code
-        : "UNKNOWN";
-    logger.error("tool.error", {
-      tool: toolName,
-      ...sanitisedCtx,
-      latencyMs: Date.now() - startedAt,
-      code,
-      message: e instanceof Error ? e.message : String(e),
-    });
+    logger.error("tool.error", { ...trace, latencyMs: Date.now() - startedAt, code: errorCode(e) });
     throw e;
   }
 }
@@ -197,8 +180,5 @@ export function warnIfPublicTokenMissing(opts: {
     process.env.VERCEL_ENV !== undefined ||
     process.env.NODE_ENV === "production";
   if (!isRemote) return;
-  logger.warn("auth.bearer_disabled", {
-    publicOnly: opts.publicOnly,
-    hint: "MCP_PUBLIC_READ_TOKEN absent en environnement remote — endpoint /api/mcp ouvert.",
-  });
+  logger.warn("auth.bearer_disabled", { publicOnly: opts.publicOnly });
 }
