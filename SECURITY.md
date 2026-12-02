@@ -78,9 +78,8 @@ Aucun chemin de code ne contourne ce mode. `generate_internal_dashboard_brief`
 
 ## 6. Garde-fous SQL `WHERE`
 
-- Longueur maximale 500 caractères.
-- Liste de motifs SQL dangereux refusés en défense en profondeur (`;`,
-  `--`, `union`, `drop`, …) — voir `src/utils/validation.ts::assertSafeWhere`.
+- En HTTP, les filtres structurés utilisent les champs publics du registre.
+- En stdio, `where` est limité à 500 caractères et contrôlé par `assertSafeWhere`.
 
 ## 7. Limites quantitatives
 

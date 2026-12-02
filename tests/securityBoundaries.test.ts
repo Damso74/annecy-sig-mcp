@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearArcgisHttpCache, networkArcgisHttpClient } from "../src/arcgis/httpClient.js";
 import { loadConfig } from "../src/config.js";
+import { getLayerEntry } from "../src/registry.js";
 import { handleHttpInternalHealthRequest, handleHttpMcpRequest } from "../src/runtime/httpHandler.js";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -34,7 +35,7 @@ function publicConfig() {
   };
 }
 
-async function callPublicTool(name: string, args: Record<string, unknown>, expectedCode: string) {
+async function callPublicTool(name: string, args: Record<string, unknown>) {
   const request = new Request("http://localhost/api/mcp", {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
@@ -42,15 +43,19 @@ async function callPublicTool(name: string, args: Record<string, unknown>, expec
   });
   const response = await handleHttpMcpRequest(request, { config: publicConfig() });
   expect(response.status).toBe(200);
-  const { result } = await response.json();
+  return (await response.json()).result;
+}
+
+async function expectPublicRefusal(name: string, args: Record<string, unknown>, expectedCode?: string) {
+  const result = await callPublicTool(name, args);
   expect(result.isError).toBe(true);
-  expect(JSON.parse(result.content[0].text)).toMatchObject({ error: { code: expectedCode } });
+  if (expectedCode) expect(JSON.parse(result.content[0].text)).toMatchObject({ error: { code: expectedCode } });
   expect(fetchMock).not.toHaveBeenCalled();
 }
 
 describe("Frontières de sécurité HTTP", () => {
   it("applique le périmètre public malgré une configuration HTTP permissive", async () => {
-    await callPublicTool("describe_layer", { serviceKey: "travaux", layerId: 3, mode: "internal" }, "FORBIDDEN");
+    await expectPublicRefusal("describe_layer", { serviceKey: "travaux", layerId: 3, mode: "internal" }, "FORBIDDEN");
   });
 
   it("exige le Bearer admin pour le diagnostic lorsque les deux accès sont configurés", async () => {
@@ -80,16 +85,28 @@ describe("Frontières de sécurité HTTP", () => {
     ["generate_chatbot_readiness_report", {}],
     ["generate_layer_action_plan", { serviceKey: "equipements", layerId: 5 }],
   ] as const)("%s réserve l’écriture des rapports à stdio", async (name, args) => {
-    await callPublicTool(name, { ...args, writeOutput: true }, "FORBIDDEN");
+    await expectPublicRefusal(name, { ...args, writeOutput: true }, "FORBIDDEN");
   });
 
-  it.each(["query_layer", "count_layer", "search_nearby"])("%s refuse un filtre trop long", async name => {
-    await callPublicTool(name, {
+  it.each(["query_layer", "count_layer", "search_nearby"])("%s limite les filtres aux champs publics", async name => {
+    const args = {
       serviceKey: "equipements",
       layerId: 5,
-      where: "x".repeat(501),
       ...(name === "search_nearby" ? { lat: 0, lon: 0 } : {}),
-    }, "VALIDATION_ERROR");
+    };
+    await expectPublicRefusal(name, { ...args, where: "1=1" });
+    await expectPublicRefusal(name, { ...args, filters: [{ field: "unlisted", op: "eq", value: 1 }] }, "VALIDATION_ERROR");
+  });
+
+  it("canonise les champs et échappe le texte du filtre destiné à ArcGIS", async () => {
+    const field = getLayerEntry("equipements", 5)!.publicFields[0]!;
+    fetchMock.mockResolvedValueOnce(Response.json({ count: 2 }));
+    const result = await callPublicTool("count_layer", {
+      serviceKey: "equipements", layerId: 5,
+      filters: [{ field: field.toUpperCase(), op: "eq", value: "Banc d'essai" }],
+    });
+    expect(result.isError).not.toBe(true);
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get("where")).toBe(`${field} = 'Banc d''essai'`);
   });
 });
 

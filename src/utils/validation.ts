@@ -5,6 +5,31 @@ import { getLayerEntry, isServiceKeyAllowed, listLayerEntriesForService } from "
 
 export const modeSchema = z.enum(["public", "internal"]);
 
+const comparison = { eq: "=", ne: "<>", lt: "<", lte: "<=", gt: ">", gte: ">=" } as const;
+export const layerFiltersSchema = z.array(z.object({
+  field: z.string().regex(/^[a-z_]\w*$/i).max(64),
+  op: z.enum(["eq", "ne", "lt", "lte", "gt", "gte"]),
+  value: z.union([z.number().finite(), z.string().max(80).regex(/^[^\\\x00-\x1f\x7f]*$/u)]),
+}).strict()).max(5);
+
+export type LayerWhereInput = { where?: string; filters?: z.infer<typeof layerFiltersSchema> };
+
+export function resolveLayerWhere(input: LayerWhereInput, publicFields: readonly string[]): string {
+  if (!input.filters) {
+    const where = (input.where ?? "1=1").trim();
+    assertSafeWhere(where);
+    return where;
+  }
+  return input.filters.map(({ field, op, value }) => {
+    const canonical = publicFields.find(name => name.toLowerCase() === field.toLowerCase());
+    if (!canonical || !/^[a-z_]\w*$/i.test(canonical)) {
+      throw new AppError("VALIDATION_ERROR", "Champ de filtre absent des champs publics de la couche.");
+    }
+    const literal = typeof value === "string" ? `'${value.replace(/'/g, "''")}'` : String(value);
+    return `${canonical} ${comparison[op]} ${literal}`;
+  }).join(" AND ") || "1=1";
+}
+
 const DANGEROUS_WHERE = /(;|\bDROP\b|\bDELETE\b|\bUPDATE\b|\bINSERT\b|\bALTER\b|\btoken\b|\bpassword\b)/i;
 
 export function assertSafeWhere(where: string): void {

@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v3";
 import { PUBLIC_HTTP_POLICY, type AppConfig } from "./config.js";
-import { modeSchema } from "./utils/validation.js";
+import { layerFiltersSchema, modeSchema } from "./utils/validation.js";
 import { isAppError, AppError } from "./utils/errors.js";
 import { runListServices } from "./tools/listServices.js";
 import { runListLayers } from "./tools/listLayers.js";
@@ -250,6 +250,11 @@ export function registerAnnecySigTools(
     ),
   );
 
+  const queryFilterSchema = {
+    where: (options.transport === "http" ? z.never() : z.string()).optional(),
+    filters: (options.transport === "http" ? layerFiltersSchema : z.never()).optional(),
+  };
+
   server.registerTool(
     "query_layer",
     {
@@ -258,7 +263,7 @@ export function registerAnnecySigTools(
       inputSchema: {
         serviceKey: z.string(),
         layerId: z.number().int(),
-        where: z.string().optional(),
+        ...queryFilterSchema,
         outFields: z.array(z.string()).optional(),
         limit: z.number().int().optional(),
         offset: z.number().int().optional(),
@@ -274,6 +279,7 @@ export function registerAnnecySigTools(
             serviceKey: args.serviceKey,
             layerId: args.layerId,
             where: args.where,
+            filters: args.filters,
             outFields: args.outFields,
             limit: args.limit,
             offset: args.offset,
@@ -298,7 +304,7 @@ export function registerAnnecySigTools(
         lat: z.number(),
         lon: z.number(),
         radiusMeters: z.number().optional(),
-        where: z.string().optional(),
+        ...queryFilterSchema,
         limit: z.number().int().optional(),
         mode: modeSchema.optional(),
       },
@@ -317,6 +323,7 @@ export function registerAnnecySigTools(
             lon,
             radiusMeters,
             where: args.where,
+            filters: args.filters,
             limit: args.limit,
             mode,
           }),
@@ -489,7 +496,7 @@ export function registerAnnecySigTools(
       inputSchema: {
         serviceKey: z.string(),
         layerId: z.number().int(),
-        where: z.string().optional(),
+        ...queryFilterSchema,
         mode: modeSchema.optional(),
       },
     },
@@ -504,6 +511,7 @@ export function registerAnnecySigTools(
               serviceKey: args.serviceKey,
               layerId: args.layerId,
               where: args.where,
+              filters: args.filters,
               mode,
             }),
           );

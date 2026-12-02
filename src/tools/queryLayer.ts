@@ -6,7 +6,8 @@ import { timestampMsToIsoString } from "../utils/dates.js";
 import { geometryIsNullOrEmpty, representativeLatLon } from "../utils/geometry.js";
 import { haversineMeters } from "../utils/distance.js";
 import {
-  assertSafeWhere,
+  resolveLayerWhere,
+  type LayerWhereInput,
   getEffectiveFields,
   parseLimit,
   parseOffset,
@@ -180,13 +181,12 @@ export async function runQueryLayer(
   input: {
     serviceKey: string;
     layerId: number;
-    where?: string;
     outFields?: string[];
     limit?: number;
     offset?: number;
     returnGeometry?: boolean;
     mode: VisibilityMode;
-  },
+  } & LayerWhereInput,
 ) {
   return withToolTracing(
     "query_layer",
@@ -200,18 +200,16 @@ async function runQueryLayerInner(
   input: {
     serviceKey: string;
     layerId: number;
-    where?: string;
     outFields?: string[];
     limit?: number;
     offset?: number;
     returnGeometry?: boolean;
     mode: VisibilityMode;
-  },
+  } & LayerWhereInput,
 ) {
-  const where = (input.where ?? "1=1").trim();
-  assertSafeWhere(where);
   validateServiceLayer(input.serviceKey, input.layerId, input.mode);
   const entry = getLayerEntry(input.serviceKey, input.layerId)!;
+  const where = resolveLayerWhere(input, entry.publicFields);
   const limit = parseLimit(input.limit ?? cfg.defaultResultLimit, cfg.defaultResultLimit, cfg.maxResultLimit);
   const offset = parseOffset(input.offset);
   const returnGeometry = input.returnGeometry !== false;
@@ -282,10 +280,9 @@ export async function runSearchNearby(
     lat: number;
     lon: number;
     radiusMeters: number;
-    where?: string;
     limit?: number;
     mode: VisibilityMode;
-  },
+  } & LayerWhereInput,
 ) {
   return withToolTracing(
     "search_nearby",
@@ -302,15 +299,13 @@ async function runSearchNearbyInner(
     lat: number;
     lon: number;
     radiusMeters: number;
-    where?: string;
     limit?: number;
     mode: VisibilityMode;
-  },
+  } & LayerWhereInput,
 ) {
-  const where = (input.where ?? "1=1").trim();
-  assertSafeWhere(where);
   validateServiceLayer(input.serviceKey, input.layerId, input.mode);
   const entry = getLayerEntry(input.serviceKey, input.layerId)!;
+  const where = resolveLayerWhere(input, entry.publicFields);
   const poolLimit = Math.min(cfg.maxResultLimit, Math.max(input.limit ?? cfg.defaultResultLimit, 500));
   const requestedList = [...getEffectiveFields(entry, input.mode)];
   const meta = await getLayerMetadata(input.serviceKey, cfg, entry.servicePath, input.layerId);

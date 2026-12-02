@@ -65,6 +65,11 @@ de donnée nominative ni n’ouvre la couche travaux brute.
 | `count_layer`                | Comptage `returnCountOnly` côté ArcGIS.                                 |
 | `detect_data_quality_issues` | Échantillon + rapport qualité (nulls, géométrie, dates).                |
 
+Les outils `query_layer`, `search_nearby` et `count_layer` acceptent `filters`
+en HTTP. Envoyez jusqu’à cinq objets `{field, op, value}` combinés par `AND`.
+Choisissez un champ public indiqué par `describe_layer`, un opérateur parmi
+`eq`, `ne`, `lt`, `lte`, `gt`, `gte` et une valeur numérique ou textuelle de
+80 caractères au plus. `where` est réservé au transport stdio.
 
 ### 2.3 Inventaire / arbitrages
 
