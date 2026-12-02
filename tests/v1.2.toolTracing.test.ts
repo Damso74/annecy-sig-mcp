@@ -110,6 +110,7 @@ describe("V1.2 — withToolTracing branché côté server.ts", () => {
       await client.callTool({ name: "query_layer", arguments: { serviceKey, layerId: 5 } });
       expect(stderr.mock.calls.flat().join("")).toContain('"code":"NOT_FOUND"');
       expect(stderr.mock.calls.flat().join("")).not.toContain(serviceKey);
+      expect(getLoggerStats()).toMatchObject({ toolCallsTotal: 1, toolErrorsTotal: 1 });
     } finally {
       await client.close();
       await server.close();

@@ -51,7 +51,7 @@ C'est par ici, pas besoin de cloner le dépôt :
 
 - **Transport HTTP** (`api/`, `src/runtime/`) — routes publiques, diagnostic admin, CORS et quotas.
 - **Transport stdio** (`src/index.ts`) : usage local DSI avec mode `internal` activable.
-- **Outils MCP** (`src/server.ts`, `src/tools/`) — schémas d’entrée, droits par transport et fonctions métier.
+- **Outils MCP** (`src/server.ts`, `src/tools/`) — schémas d’entrée et fonctions métier. `src/tools/catalog.ts` porte leur visibilité, leur coût et leur traçage.
 - **Catalogue** (`src/registry.ts`, `src/registry.fields.generated.ts`) — couches, visibilité et champs autorisés.
 - **Accès ArcGIS** (`src/arcgis/`) — URLs, requêtes GET, cache et normalisation des réponses.
 - **Inventaires et contrats** (`src/inventory/`, `src/contracts/`, `schemas/`) — échantillonnage, diagnostics et schémas JSON.

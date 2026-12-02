@@ -21,6 +21,7 @@
  */
 
 import { isServiceKeyAllowed } from "../registry.js";
+import { TOOL_NAMES } from "../tools/catalog.js";
 import { errorCode, errorMessages, toolErrorCode, type ErrorCode } from "../utils/errors.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -98,7 +99,7 @@ function emit(level: LogLevel, event: string, fields: LogFields): void {
     ts: new Date().toISOString(),
     level,
     event,
-    tool,
+    tool: tool && TOOL_NAMES.has(tool) ? tool : undefined,
     serviceKey: serviceKey && isServiceKeyAllowed(serviceKey) ? serviceKey : undefined,
     layerId: Number.isSafeInteger(layerId) ? layerId : undefined,
     mode: mode === "public" || mode === "internal" ? mode : undefined,

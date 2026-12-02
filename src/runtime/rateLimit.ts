@@ -24,6 +24,7 @@
 
 import { createHash } from "node:crypto";
 import { logger } from "./logger.js";
+import { HEAVY_TOOL_NAMES } from "../tools/catalog.js";
 
 export interface RateLimitState {
   count: number;
@@ -159,18 +160,7 @@ export function getRateLimitStoreType(): RateLimitStoreType {
   return activeStoreType;
 }
 
-/**
- * Outils MCP considérés comme « lourds » : leur exécution coûte plusieurs
- * appels ArcGIS et un rendu Markdown ou JSON volumineux.
- */
-export const HEAVY_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "inventory_all_layers",
-  "recommend_open_data_candidates",
-  "generate_inventory_report",
-  "generate_open_data_brief",
-  "generate_chatbot_readiness_report",
-  "generate_layer_action_plan",
-]);
+export { HEAVY_TOOL_NAMES } from "../tools/catalog.js";
 
 export interface RateLimitDecision {
   ok: boolean;

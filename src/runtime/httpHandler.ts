@@ -52,40 +52,7 @@ export interface HttpHandlerOptions {
   config?: AppConfig;
 }
 
-/**
- * Liste des outils enregistrés en remote public par défaut — utilisée par le
- * smoke test pour vérifier la non-régression. Doit rester synchronisée avec
- * la logique de `registerAnnecySigTools` (filtrage `allowInternalTools`).
- */
-export const REMOTE_PUBLIC_TOOLS = [
-  "list_services",
-  "list_layers",
-  "describe_layer",
-  "query_layer",
-  "search_nearby",
-  "count_layer",
-  "detect_data_quality_issues",
-  "inventory_all_layers",
-  "recommend_open_data_candidates",
-  // V1.1 — découverte par intention citoyenne (matching lexical déterministe).
-  "recommend_layers_for_intent",
-  "generate_inventory_report",
-  "generate_open_data_brief",
-  "generate_chatbot_readiness_report",
-  "generate_layer_action_plan",
-  // V1.0 — vue travaux **public-light** (filtrée, jamais brute).
-  "list_public_works",
-  "search_public_works_nearby",
-  // V1.2 — outil haut-niveau citoyen (router vers les outils existants).
-  "citizen_query",
-] as const;
-
-/** Outils explicitement exclus du périmètre public remote. */
-export const REMOTE_INTERNAL_TOOLS_EXCLUDED = [
-  "list_current_works",
-  "list_late_works",
-  "generate_internal_dashboard_brief",
-] as const;
+export { REMOTE_PUBLIC_TOOLS, REMOTE_INTERNAL_TOOLS_EXCLUDED } from "../tools/catalog.js";
 
 function getCfg(options?: HttpHandlerOptions): AppConfig {
   if (options?.config) return options.config;

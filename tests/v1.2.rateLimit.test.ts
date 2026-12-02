@@ -123,6 +123,7 @@ describe("V1.2 — buildRateLimitedResponse", () => {
 
 describe("V1.2 — HEAVY_TOOL_NAMES couvre les outils lourds attendus", () => {
   it("contient les outils lourds canoniques", () => {
+    expect(HEAVY_TOOL_NAMES.size).toBe(6);
     for (const t of [
       "inventory_all_layers",
       "recommend_open_data_candidates",
