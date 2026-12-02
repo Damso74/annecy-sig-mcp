@@ -129,8 +129,8 @@ Détail complet, modèle de menace et procédure de divulgation responsable :
 | Risque | Fichiers |
 | --- | --- |
 | Les filtres HTTP utilisent les champs publics du registre. Leur compatibilité avec les types ArcGIS dépend du schéma de la couche. | [`validation.ts`](src/utils/validation.ts), [`queryLayer.ts`](src/tools/queryLayer.ts) |
-| Le corps HTTP est lu avant le délai global. Le délai de réponse n’annule pas le traitement ArcGIS. | [`httpHandler.ts`](src/runtime/httpHandler.ts), [`httpClient.ts`](src/arcgis/httpClient.ts) |
-| Le quota Redis dissocie incrément et expiration, et laisse passer les appels en cas de panne. Le quota mémoire s’applique par instance. | [`rateLimit.ts`](src/runtime/rateLimit.ts) |
+| Les réponses ArcGIS ne sont pas bornées en octets. | [`httpClient.ts`](src/arcgis/httpClient.ts) |
+| Le quota Redis laisse passer les appels en cas de panne. Le quota mémoire s’applique par instance. | [`rateLimit.ts`](src/runtime/rateLimit.ts) |
 | Les erreurs amont peuvent remonter dans les réponses et le diagnostic. Les champs de journalisation restent à borner. | [`client.ts`](src/arcgis/client.ts), [`httpClient.ts`](src/arcgis/httpClient.ts), [`server.ts`](src/server.ts), [`logger.ts`](src/runtime/logger.ts) |
 | Les entrées expirées du cache ArcGIS restent en mémoire jusqu’au remplacement de la même URL ou à la remise à zéro du cache. | [`httpClient.ts`](src/arcgis/httpClient.ts) |
 

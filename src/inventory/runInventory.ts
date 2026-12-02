@@ -31,7 +31,7 @@ export async function runInventoryAllLayers(cfg: AppConfig, input: InventoryRunI
     samplingMode,
     metaCache,
   };
-  const rows = await mapWithConcurrency(layerEntries, concurrency, entry => buildInventoryLayerRow(entry, ctx));
+  const rows = await mapWithConcurrency(layerEntries, concurrency, entry => buildInventoryLayerRow(entry, ctx), cfg.requestSignal);
 
   const failedSamples = rows.filter(l => l.sampleStatus === "failed").length;
   const emptySamples = rows.filter(l => l.sampleStatus === "empty").length;

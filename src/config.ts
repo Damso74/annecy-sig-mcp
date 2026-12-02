@@ -47,6 +47,7 @@ export const PUBLIC_HTTP_POLICY = {
 } as const;
 
 export interface AppConfig {
+  requestSignal?: AbortSignal;
   annecySigBaseUrl: string;
   defaultResultLimit: number;
   maxResultLimit: number;

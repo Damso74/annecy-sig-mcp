@@ -6,6 +6,7 @@ export async function mapWithConcurrency<T, R>(
   items: T[],
   concurrency: number,
   worker: (item: T, index: number) => Promise<R>,
+  signal?: AbortSignal,
 ): Promise<R[]> {
   if (items.length === 0) return [];
   const results = new Array<R>(items.length);
@@ -14,6 +15,7 @@ export async function mapWithConcurrency<T, R>(
 
   async function pump(): Promise<void> {
     for (;;) {
+      signal?.throwIfAborted();
       const i = cursor++;
       if (i >= items.length) return;
       results[i] = await worker(items[i]!, i);

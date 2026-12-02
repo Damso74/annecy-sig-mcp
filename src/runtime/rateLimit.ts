@@ -31,7 +31,7 @@ export interface RateLimitState {
 }
 
 export interface RateLimitStore {
-  increment(key: string, windowMs: number): Promise<RateLimitState>;
+  increment(key: string, windowMs: number, signal?: AbortSignal): Promise<RateLimitState>;
   reset?(key?: string): Promise<void>;
 }
 
@@ -68,6 +68,16 @@ export class InMemoryRateLimitStore implements RateLimitStore {
   }
 }
 
+const INCREMENT_WITH_EXPIRY = `
+local count = redis.call("INCR", KEYS[1])
+local ttl = redis.call("PTTL", KEYS[1])
+if ttl < 0 then
+  redis.call("PEXPIRE", KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {count, ttl}
+`;
+
 /**
  * Backend Upstash Redis via REST. On n'utilise jamais d'ARCGIS — les variables
  * Upstash sont totalement séparées et optionnelles.
@@ -82,31 +92,27 @@ export class UpstashRedisRateLimitStore implements RateLimitStore {
     private readonly token: string,
   ) {}
 
-  async increment(key: string, windowMs: number): Promise<RateLimitState> {
+  async increment(key: string, windowMs: number, signal?: AbortSignal): Promise<RateLimitState> {
+    signal?.throwIfAborted();
     try {
-      const incrementUrl = `${this.url}/incr/${encodeURIComponent(key)}`;
-      const incrRes = await fetch(incrementUrl, {
+      const response = await fetch(this.url, {
         method: "POST",
-        headers: { Authorization: `Bearer ${this.token}` },
+        headers: { Authorization: `Bearer ${this.token}`, "content-type": "application/json" },
+        body: JSON.stringify(["EVAL", INCREMENT_WITH_EXPIRY, 1, key, windowMs]),
+        redirect: "error",
+        signal,
       });
-      if (!incrRes.ok) throw new Error(`upstash incr ${incrRes.status}`);
-      const incrJson = (await incrRes.json()) as { result?: number };
-      const count = typeof incrJson.result === "number" ? incrJson.result : 1;
-      if (count === 1) {
-        const ttlSec = Math.max(1, Math.ceil(windowMs / 1000));
-        await fetch(`${this.url}/expire/${encodeURIComponent(key)}/${ttlSec}`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${this.token}` },
-        });
-        return { count, resetAt: Date.now() + windowMs };
+      if (!response.ok) throw new Error(`upstash eval ${response.status}`);
+      const { result } = (await response.json()) as { result?: unknown };
+      if (!Array.isArray(result) || result.length !== 2 ||
+          !Number.isSafeInteger(result[0]) || result[0] < 1 ||
+          !Number.isSafeInteger(result[1]) || result[1] < 0) {
+        throw new Error("Réponse de quota Redis invalide");
       }
-      const pttlRes = await fetch(`${this.url}/pttl/${encodeURIComponent(key)}`, {
-        headers: { Authorization: `Bearer ${this.token}` },
-      });
-      const pttlJson = (await pttlRes.json()) as { result?: number };
-      const remainingMs = typeof pttlJson.result === "number" && pttlJson.result > 0 ? pttlJson.result : windowMs;
-      return { count, resetAt: Date.now() + remainingMs };
+      signal?.throwIfAborted();
+      return { count: result[0], resetAt: Date.now() + result[1] };
     } catch (e) {
+      signal?.throwIfAborted();
       // Fail-open : ne pas bloquer le service si Upstash est en panne.
       // eslint-disable-next-line no-console
       console.error(
@@ -192,6 +198,7 @@ export interface RateLimitConfig {
 export interface RateLimitInputs {
   ip: string;
   toolName?: string;
+  signal?: AbortSignal;
 }
 
 /**
@@ -207,11 +214,10 @@ export async function evaluateRateLimit(
   if (!cfg.enabled) return { ok: true };
 
   const minuteMs = 60_000;
-  const hourMs = 60 * 60_000;
   const ipKey = `mcp:ip:${inputs.ip}`;
   const globalKey = "mcp:global";
 
-  const ipState = await store.increment(ipKey, minuteMs);
+  const ipState = await store.increment(ipKey, minuteMs, inputs.signal);
   if (ipState.count > cfg.ipPerMinute) {
     return {
       ok: false,
@@ -220,7 +226,7 @@ export async function evaluateRateLimit(
     };
   }
 
-  const globalState = await store.increment(globalKey, minuteMs);
+  const globalState = await store.increment(globalKey, minuteMs, inputs.signal);
   if (globalState.count > cfg.globalPerMinute) {
     return {
       ok: false,
@@ -229,19 +235,21 @@ export async function evaluateRateLimit(
     };
   }
 
-  if (inputs.toolName && HEAVY_TOOL_NAMES.has(inputs.toolName)) {
-    const heavyKey = `mcp:heavy:${inputs.ip}:${inputs.toolName}`;
-    const heavyState = await store.increment(heavyKey, hourMs);
-    if (heavyState.count > cfg.heavyToolPerHour) {
-      return {
-        ok: false,
-        retryAfterSeconds: Math.max(1, Math.ceil((heavyState.resetAt - Date.now()) / 1000)),
-        reason: "heavy-tool-per-hour",
-      };
-    }
-  }
+  return evaluateHeavyToolRateLimit(store, cfg.heavyToolPerHour, inputs);
+}
 
-  return { ok: true };
+export async function evaluateHeavyToolRateLimit(
+  store: RateLimitStore, perHour: number, { ip, toolName, signal }: RateLimitInputs,
+): Promise<RateLimitDecision> {
+  if (!toolName || !HEAVY_TOOL_NAMES.has(toolName)) return { ok: true };
+  signal?.throwIfAborted();
+  const state = await store.increment(`mcp:heavy:${ip}:${toolName}`, 60 * 60_000, signal);
+  if (state.count <= perHour) return { ok: true };
+  return {
+    ok: false,
+    retryAfterSeconds: Math.max(1, Math.ceil((state.resetAt - Date.now()) / 1000)),
+    reason: "heavy-tool-per-hour",
+  };
 }
 
 /**

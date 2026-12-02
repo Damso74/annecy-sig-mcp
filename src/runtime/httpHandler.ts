@@ -36,6 +36,7 @@ import { createAnnecySigMcpServer } from "../server.js";
 import { checkBearer } from "./httpAuth.js";
 import {
   buildRateLimitedResponse,
+  evaluateHeavyToolRateLimit,
   evaluateRateLimit,
   getClientIp,
   getRateLimitStore,
@@ -137,64 +138,94 @@ function withCorsHeaders(response: Response, cfg: AppConfig, requestOrigin: stri
   });
 }
 
-/**
- * Détecte le `tools/call` dans le body JSON-RPC pour appliquer le rate
- * limiting outils lourds. On clone la requête pour ne pas consommer le body.
- */
-async function detectToolCallName(req: Request): Promise<string | undefined> {
-  if (req.method !== "POST") return undefined;
+const MAX_REQUEST_BYTES = 256 * 1024;
+
+function rpcError(status: number, code: number, message: string): Response {
+  return Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status });
+}
+
+function hasJsonRpcHeaders(req: Request): boolean {
+  const mediaType = req.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  const accept = req.headers.get("accept");
+  return req.method === "POST" && mediaType === "application/json" &&
+    !!accept?.includes("application/json") && accept.includes("text/event-stream");
+}
+
+async function readJsonBody(req: Request, signal: AbortSignal): Promise<{ body: unknown } | { error: Response }> {
+  const tooLarge = () => ({ error: rpcError(413, -32000, "Request body too large") });
+  if (Number(req.headers.get("content-length")) > MAX_REQUEST_BYTES) {
+    void req.body?.cancel().catch(() => {});
+    return tooLarge();
+  }
+  const parseError = () => ({ error: rpcError(400, -32700, "Parse error: Invalid JSON") });
+  if (!req.body) return parseError();
+  const reader = req.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener("abort", cancel, { once: true });
   try {
-    const cloned = req.clone();
-    const text = await cloned.text();
-    if (!text) return undefined;
-    const parsed = JSON.parse(text) as
-      | { method?: string; params?: { name?: string } }
-      | Array<{ method?: string; params?: { name?: string } }>;
-    if (Array.isArray(parsed)) {
-      for (const item of parsed) {
-        if (item?.method === "tools/call" && typeof item.params?.name === "string") {
-          return item.params.name;
-        }
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let text = "";
+    let bytes = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) return { body: JSON.parse(text + decoder.decode()) as unknown };
+      bytes += value.byteLength;
+      if (bytes > MAX_REQUEST_BYTES) {
+        cancel();
+        return tooLarge();
       }
-      return undefined;
+      text += decoder.decode(value, { stream: true });
     }
-    if (parsed?.method === "tools/call" && typeof parsed.params?.name === "string") {
-      return parsed.params.name;
-    }
-    return undefined;
   } catch {
-    return undefined;
+    cancel();
+    signal.throwIfAborted();
+    return parseError();
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    reader.releaseLock();
   }
 }
 
-/**
- * Wraps a promise with a hard timeout that resolves to a JSON-RPC `-32030`
- * response. We do not abort the underlying transport (the SDK handles its
- * own request lifecycle) — we simply stop waiting for it and return.
- */
-async function withRequestTimeout(
-  promise: Promise<Response>,
-  timeoutMs: number,
-): Promise<Response> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<Response>(resolveP => {
-    timer = setTimeout(() => {
-      resolveP(
-        new Response(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            error: { code: -32030, message: "Request timeout" },
-            id: null,
-          }),
-          { status: 504, headers: { "content-type": "application/json" } },
-        ),
-      );
-    }, timeoutMs);
+function heavyToolCalls(body: unknown): string[] {
+  const messages = (Array.isArray(body) ? body : [body]) as
+    Array<{ method?: string; params?: { name?: unknown } } | null>;
+  return messages.flatMap(message => {
+    const name = message?.params?.name;
+    return message?.method === "tools/call" && typeof name === "string" && HEAVY_TOOL_NAMES.has(name) ? [name] : [];
   });
+}
+
+async function withRequestBudget(
+  req: Request,
+  initialMs: number,
+  run: (signal: AbortSignal, setBudget: (ms: number) => void) => Promise<Response>,
+): Promise<Response> {
+  const controller = new AbortController();
+  const signal = AbortSignal.any([req.signal, controller.signal]);
+  const start = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const setBudget = (ms: number) => {
+    clearTimeout(timer);
+    const remaining = ms - (performance.now() - start);
+    if (remaining <= 0) controller.abort();
+    else timer = setTimeout(() => controller.abort(), remaining);
+  };
+  const error = () => req.signal.aborted
+    ? rpcError(408, -32030, "Request cancelled")
+    : rpcError(504, -32030, "Request timeout");
+  if (signal.aborted) return error();
+  let onAbort!: () => void;
+  const aborted = new Promise<Response>(resolve => {
+    onAbort = () => resolve(error());
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  setBudget(initialMs);
   try {
-    return await Promise.race([promise, timeoutPromise]);
+    return await Promise.race([aborted, run(signal, setBudget)]);
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -225,87 +256,70 @@ export async function handleHttpMcpRequest(
     });
   }
 
-  // 2. Rate limiting (avant l'auth, pour limiter le brute-force).
-  if (cfg.remote.rateLimitEnabled) {
-    const ip = getClientIp(req);
-    const toolName = await detectToolCallName(req);
-    const { store } = getRateLimitStore();
-    const decision = await evaluateRateLimit(
-      store,
-      {
-        enabled: true,
-        ipPerMinute: cfg.remote.rateLimitIpPerMinute,
-        globalPerMinute: cfg.remote.rateLimitGlobalPerMinute,
-        heavyToolPerHour: cfg.remote.rateLimitHeavyToolPerHour,
-      },
-      { ip, toolName },
-    );
-    if (!decision.ok && decision.retryAfterSeconds !== undefined) {
-      logger.warn("rate_limit.blocked", {
-        ip: redactIp(ip),
-        reason: decision.reason,
-        tool: toolName,
-        retryAfterSeconds: decision.retryAfterSeconds,
-      });
-      return withCorsHeaders(buildRateLimitedResponse(decision.retryAfterSeconds), cfg, requestOrigin);
-    }
-  }
-
-  // 3. Auth Bearer optionnelle (verrouillée si MCP_PUBLIC_READ_TOKEN défini).
-  const auth = checkBearer(req, { expectedToken: cfg.remote.publicReadToken });
-  if (!auth.ok && auth.response) {
-    logger.info("auth.rejected", { reason: auth.reason });
-    return withCorsHeaders(auth.response, cfg, requestOrigin);
-  }
-
-  // 4. Création éphémère du serveur MCP en mode stateless avec verrou
-  //    public-only + outils internal masqués selon la config.
-  const server = createAnnecySigMcpServer(cfg, { transport: "http" });
-
-  const transport = new WebStandardStreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-    enableJsonResponse: true,
-  });
-
-  transport.onerror = err => {
-    logger.error("transport.error", { message: err.message });
-  };
-
-  // 5. Détecte si l'appel cible un outil lourd pour appliquer le budget dédié.
-  const toolName = await detectToolCallName(req);
-  const isHeavy = toolName !== undefined && HEAVY_TOOL_NAMES.has(toolName);
-  const timeoutMs = isHeavy
-    ? Math.min(cfg.remote.heavyToolTimeoutMs, cfg.remote.requestTimeoutMs)
-    : cfg.remote.requestTimeoutMs;
-
-  const handlePromise = (async (): Promise<Response> => {
+  const response = await withRequestBudget(req, cfg.remote.requestTimeoutMs, async (signal, setBudget) => {
     try {
-      await server.connect(transport);
-      const response = await transport.handleRequest(req);
-      return response;
-    } catch (err) {
-      logger.error("mcp.handler_error", {
-        message: err instanceof Error ? err.message : String(err),
-        tool: toolName,
-      });
-      return new Response(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          error: { code: -32603, message: "Erreur interne du serveur MCP HTTP." },
-          id: null,
-        }),
-        { status: 500, headers: { "content-type": "application/json" } },
-      );
-    } finally {
-      try {
-        await server.close();
-      } catch {
-        // best-effort
+      signal.throwIfAborted();
+      const ip = getClientIp(req);
+      const store = cfg.remote.rateLimitEnabled ? getRateLimitStore().store : undefined;
+      // Les quotas IP et global protègent aussi les requêtes sans authentification.
+      if (store) {
+        const decision = await evaluateRateLimit(store, {
+          enabled: true,
+          ipPerMinute: cfg.remote.rateLimitIpPerMinute,
+          globalPerMinute: cfg.remote.rateLimitGlobalPerMinute,
+          heavyToolPerHour: cfg.remote.rateLimitHeavyToolPerHour,
+        }, { ip, signal });
+        if (!decision.ok && decision.retryAfterSeconds !== undefined) {
+          logger.warn("rate_limit.blocked", { ip: redactIp(ip), reason: decision.reason });
+          return buildRateLimitedResponse(decision.retryAfterSeconds);
+        }
       }
-    }
-  })();
+      signal.throwIfAborted();
 
-  const response = await withRequestTimeout(handlePromise, timeoutMs);
+      const auth = checkBearer(req, { expectedToken: cfg.remote.publicReadToken });
+      if (!auth.ok && auth.response) {
+        logger.info("auth.rejected", { reason: auth.reason });
+        return auth.response;
+      }
+
+      let parsedBody: unknown;
+      if (hasJsonRpcHeaders(req)) {
+        const parsed = await readJsonBody(req, signal);
+        if ("error" in parsed) return parsed.error;
+        parsedBody = parsed.body;
+      }
+      const heavyCalls = heavyToolCalls(parsedBody);
+      if (heavyCalls.length) setBudget(Math.min(cfg.remote.heavyToolTimeoutMs, cfg.remote.requestTimeoutMs));
+      if (store) {
+        for (const name of heavyCalls) {
+          const decision = await evaluateHeavyToolRateLimit(store, cfg.remote.rateLimitHeavyToolPerHour, { ip, toolName: name, signal });
+          if (!decision.ok && decision.retryAfterSeconds !== undefined) {
+            logger.warn("rate_limit.blocked", { ip: redactIp(ip), reason: decision.reason, tool: name });
+            return buildRateLimitedResponse(decision.retryAfterSeconds);
+          }
+        }
+      }
+      signal.throwIfAborted();
+
+      const server = createAnnecySigMcpServer({ ...cfg, requestSignal: signal }, { transport: "http" });
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+        maxRequestBodySize: MAX_REQUEST_BYTES,
+      });
+      transport.onerror = err => logger.error("transport.error", { message: err.message });
+      try {
+        await server.connect(transport);
+        signal.throwIfAborted();
+        return await transport.handleRequest(req, { parsedBody });
+      } finally {
+        await server.close().catch(() => {});
+      }
+    } catch (error) {
+      if (!signal.aborted) logger.error("mcp.handler_error", { message: error instanceof Error ? error.message : String(error) });
+      return rpcError(500, -32603, "Erreur interne du serveur MCP HTTP.");
+    }
+  });
   return withCorsHeaders(response, cfg, requestOrigin);
 }
 

@@ -75,20 +75,20 @@ describe("Cache HTTP ArcGIS", () => {
 describe("Quota Redis", () => {
   const store = new UpstashRedisRateLimitStore(redisBase, randomUUID());
 
-  it("arrondit l’expiration initiale à la seconde supérieure", async () => {
-    fetchMock.mockResolvedValueOnce(Response.json({ result: 1 }));
-    fetchMock.mockResolvedValueOnce(Response.json({ result: 1 }));
+  it("pose le compteur et son expiration en une commande Redis", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ result: [1, 1_500] }));
 
     await expect(store.increment("quota", 1_500)).resolves.toEqual({ count: 1, resetAt: now + 1_500 });
-    expect(fetchMock).toHaveBeenNthCalledWith(2, redisBase + "/expire/quota/2", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(redisBase, expect.objectContaining({ method: "POST" }));
+    const command = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(command).toEqual(["EVAL", expect.stringContaining("PEXPIRE"), 1, "quota", 1_500]);
   });
 
-  it.each([[400, 400], [-1, 1_500]] as const)("calcule la réinitialisation avec un PTTL de %i", async (pttl, delay) => {
-    fetchMock.mockResolvedValueOnce(Response.json({ result: 2 }));
-    fetchMock.mockResolvedValueOnce(Response.json({ result: pttl }));
+  it.each([400, 0])("calcule la réinitialisation avec un TTL de %i", async ttl => {
+    fetchMock.mockResolvedValueOnce(Response.json({ result: [2, ttl] }));
 
-    await expect(store.increment("quota", 1_500)).resolves.toEqual({ count: 2, resetAt: now + delay });
-    expect(fetchMock).toHaveBeenNthCalledWith(2, redisBase + "/pttl/quota", expect.any(Object));
+    await expect(store.increment("quota", 1_500)).resolves.toEqual({ count: 2, resetAt: now + ttl });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it.each([

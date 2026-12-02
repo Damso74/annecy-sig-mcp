@@ -73,6 +73,7 @@ function ttlFor(url: string, cfg: AppConfig): number {
 
 export const networkArcgisHttpClient: ArcgisHttpClient = {
   async getJson(url: string, cfg: AppConfig): Promise<unknown> {
+    cfg.requestSignal?.throwIfAborted();
     assertArcgisUrl(cfg.annecySigBaseUrl, url, cfg.allowedHost);
     const now = Date.now();
     const cached = networkCache.get(url);
@@ -84,11 +85,24 @@ export const networkArcgisHttpClient: ArcgisHttpClient = {
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), cfg.arcgisTimeoutMs);
-    let res: Response;
+    const signal = cfg.requestSignal ? AbortSignal.any([controller.signal, cfg.requestSignal]) : controller.signal;
+    let text: string;
     try {
-      res = await fetch(url, { method: "GET", redirect: "manual", signal: controller.signal });
-    } catch (e) {
-      if (e instanceof Error && e.name === "AbortError") {
+      const res = await fetch(url, { method: "GET", redirect: "manual", signal });
+      if (!res.ok) {
+        lastArcgisErrorAt = Date.now();
+        lastArcgisErrorMessage = `HTTP ${res.status}`;
+        void res.body?.cancel().catch(() => {});
+        throw new AppError("ARCGIS_ERROR", `ArcGIS HTTP ${res.status} sur ${url.split("?")[0]}`, {
+          details: { status: res.status },
+          hint: "Vérifier la disponibilité du portail SIG.",
+        });
+      }
+      text = await res.text();
+      signal.throwIfAborted();
+    } catch (error) {
+      cfg.requestSignal?.throwIfAborted();
+      if (controller.signal.aborted) {
         lastArcgisErrorAt = Date.now();
         lastArcgisErrorMessage = "timeout";
         throw new AppError("ARCGIS_ERROR", `Timeout ArcGIS après ${cfg.arcgisTimeoutMs} ms.`, {
@@ -96,20 +110,11 @@ export const networkArcgisHttpClient: ArcgisHttpClient = {
         });
       }
       lastArcgisErrorAt = Date.now();
-      lastArcgisErrorMessage = e instanceof Error ? e.message : String(e);
-      throw e;
+      lastArcgisErrorMessage = error instanceof Error ? error.message : String(error);
+      throw error;
     } finally {
       clearTimeout(timeout);
     }
-    if (!res.ok) {
-      lastArcgisErrorAt = Date.now();
-      lastArcgisErrorMessage = `HTTP ${res.status}`;
-      throw new AppError("ARCGIS_ERROR", `ArcGIS HTTP ${res.status} sur ${url.split("?")[0]}`, {
-        details: { status: res.status },
-        hint: "Vérifier la disponibilité du portail SIG.",
-      });
-    }
-    const text = await res.text();
     try {
       const parsed = JSON.parse(text) as unknown;
       const ttl = ttlFor(url, cfg);
