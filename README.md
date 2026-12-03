@@ -124,11 +124,13 @@ activer les tests réseau (désactivés par défaut).
 Détail complet, modèle de menace et procédure de divulgation responsable :
 [`SECURITY.md`](SECURITY.md).
 
-### Risques ouverts
+### Limites d’exploitation
 
-| Risque | Fichiers |
-| --- | --- |
-| Les entrées expirées du cache ArcGIS restent en mémoire jusqu’au remplacement de la même URL ou à la remise à zéro du cache. | [`httpClient.ts`](src/arcgis/httpClient.ts) |
+- Le cache ArcGIS expire automatiquement. Par processus, il conserve jusqu’à
+  128 réponses et 16 Mio de JSON, avec éviction des réponses les moins utilisées récemment.
+  Voir [`httpClient.ts`](src/arcgis/httpClient.ts).
+- Un quota actif en hébergement dépend de la disponibilité de Redis partagé.
+  Un backend indisponible renvoie `503`. Voir [`rateLimit.ts`](src/runtime/rateLimit.ts).
 
 ## 6. Documentation
 
