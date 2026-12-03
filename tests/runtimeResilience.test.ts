@@ -95,6 +95,8 @@ describe("Quota Redis", () => {
     ["un statut indisponible", () => Promise.resolve(new Response(null, { status: 503 }))],
     ["une erreur de transport", () => Promise.reject(new Error("Redis indisponible"))],
     ["un résultat Redis invalide", () => Promise.resolve(Response.json({ result: [1, -1] }))],
+    ["une erreur Redis dans une enveloppe HTTP 200", () => Promise.resolve(Response.json({ error: "Redis indisponible", result: [1, 1500] }))],
+    ["une enveloppe trop volumineuse", () => Promise.resolve(Response.json({ result: [1, 1500], padding: "a".repeat(4096) }))],
   ] as const)("refuse le quota et journalise %s", async (_kind, response) => {
     fetchMock.mockImplementationOnce(response);
     const stderr = vi.spyOn(console, "error").mockImplementation(() => {});

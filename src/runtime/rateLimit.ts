@@ -24,6 +24,7 @@
 
 import { createHash } from "node:crypto";
 import { isHostedRuntime } from "../config.js";
+import { readBoundedText } from "../utils/readBoundedText.js";
 import { logger } from "./logger.js";
 import { HEAVY_TOOL_NAMES } from "../tools/catalog.js";
 
@@ -87,6 +88,8 @@ end
 return {count, ttl}
 `;
 
+const MAX_REDIS_RESPONSE_BYTES = 4_096;
+
 /** Backend Redis REST. Une panne empêche l’admission de la requête MCP. */
 export class UpstashRedisRateLimitStore implements RateLimitStore {
   constructor(
@@ -95,18 +98,24 @@ export class UpstashRedisRateLimitStore implements RateLimitStore {
   ) {}
 
   async increment(key: string, windowMs: number, signal?: AbortSignal): Promise<RateLimitState> {
-    signal?.throwIfAborted();
+    const requestSignal = signal ?? new AbortController().signal;
+    requestSignal.throwIfAborted();
     try {
       const response = await fetch(this.url, {
         method: "POST",
         headers: { Authorization: `Bearer ${this.token}`, "content-type": "application/json" },
         body: JSON.stringify(["EVAL", INCREMENT_WITH_EXPIRY, 1, key, windowMs]),
         redirect: "error",
-        signal,
+        signal: requestSignal,
       });
-      if (!response.ok) throw new Error(`upstash eval ${response.status}`);
-      const { result } = (await response.json()) as { result?: unknown };
-      if (!Array.isArray(result) || result.length !== 2 ||
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error("Échec de la commande de quota Redis");
+      }
+      const { text } = await readBoundedText(response, MAX_REDIS_RESPONSE_BYTES, requestSignal);
+      const payload = JSON.parse(text) as { result?: unknown; error?: unknown } | null;
+      const result = payload?.result;
+      if (payload?.error !== undefined || !Array.isArray(result) || result.length !== 2 ||
           !Number.isSafeInteger(result[0]) || result[0] < 1 ||
           !Number.isSafeInteger(result[1]) || result[1] < 0) {
         throw new Error("Réponse de quota Redis invalide");
