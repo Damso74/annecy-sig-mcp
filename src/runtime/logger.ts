@@ -21,6 +21,7 @@
  */
 
 import { isServiceKeyAllowed } from "../registry.js";
+import { isHostedRuntime } from "../config.js";
 import { TOOL_NAMES } from "../tools/catalog.js";
 import { errorCode, errorMessages, toolErrorCode, type ErrorCode } from "../utils/errors.js";
 
@@ -175,11 +176,6 @@ export function warnIfPublicTokenMissing(opts: {
   bearerRequired: boolean;
   publicOnly: boolean;
 }): void {
-  if (opts.bearerRequired) return;
-  const isRemote =
-    process.env.VERCEL === "1" ||
-    process.env.VERCEL_ENV !== undefined ||
-    process.env.NODE_ENV === "production";
-  if (!isRemote) return;
+  if (opts.bearerRequired || !isHostedRuntime()) return;
   logger.warn("auth.bearer_disabled", { publicOnly: opts.publicOnly });
 }

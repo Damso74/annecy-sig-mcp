@@ -128,7 +128,6 @@ Détail complet, modèle de menace et procédure de divulgation responsable :
 
 | Risque | Fichiers |
 | --- | --- |
-| Le quota Redis laisse passer les appels en cas de panne. Le quota mémoire s’applique par instance. | [`rateLimit.ts`](src/runtime/rateLimit.ts) |
 | Les entrées expirées du cache ArcGIS restent en mémoire jusqu’au remplacement de la même URL ou à la remise à zéro du cache. | [`httpClient.ts`](src/arcgis/httpClient.ts) |
 
 ## 6. Documentation
@@ -208,8 +207,8 @@ Variables d'environnement à configurer dans **Project → Settings → Environm
 | `MCP_RATE_LIMIT_GLOBAL_PER_MINUTE` | `300` | Limite globale / minute |
 | `MCP_RATE_LIMIT_HEAVY_TOOL_PER_HOUR` | `30` | Limite outils lourds / IP / heure |
 | `MCP_CORS_ALLOWED_ORIGINS` | `*` | CSV d'origines CORS — voir `.env.example` |
-| `UPSTASH_REDIS_REST_URL` | _(optionnel)_ | Active le store Upstash pour le rate limiting (sinon mémoire locale) |
-| `UPSTASH_REDIS_REST_TOKEN` | _(optionnel)_ | Token associé à Upstash REST |
+| `UPSTASH_REDIS_REST_URL` | Requise avec quota actif en environnement hébergé | URL du quota partagé |
+| `UPSTASH_REDIS_REST_TOKEN` | Requis avec quota actif en environnement hébergé | Identifiant du quota partagé |
 
 Aucun token portail SIG n'est requis (lecture seule).
 
@@ -239,7 +238,8 @@ V1.2 ajoute :
 - **Auth Bearer mono-token** via `MCP_PUBLIC_READ_TOKEN` (rotation centralisée
   côté Vercel — voir `SECURITY.md`).
 - **Rate limiting** simple et configurable (par IP, global, outils lourds).
-  Backend mémoire par défaut, Upstash Redis optionnel.
+  Backend mémoire en développement local. Un quota actif en hébergement
+  exige le backend Redis partagé.
 - **Logs sanitisés** sur stderr uniquement (token, Authorization, séquences
   ressemblant à des secrets toujours redacted).
 - **Healthcheck public minimal** (pas d'uptime, pas de stats), healthcheck

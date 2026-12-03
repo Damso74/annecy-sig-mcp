@@ -23,6 +23,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { isHostedRuntime } from "../config.js";
 import { logger } from "./logger.js";
 import { HEAVY_TOOL_NAMES } from "../tools/catalog.js";
 
@@ -37,7 +38,13 @@ export interface RateLimitStore {
   reset?(key?: string): Promise<void>;
 }
 
-export type RateLimitStoreType = "memory" | "upstash" | "disabled";
+export type RateLimitStoreType = "memory" | "upstash" | "disabled" | "unavailable";
+
+export class RateLimitUnavailableError extends Error {
+  constructor() {
+    super("Service de quota indisponible.");
+  }
+}
 
 /** Implémentation locale : Map → { count, resetAt }. */
 export class InMemoryRateLimitStore implements RateLimitStore {
@@ -80,14 +87,7 @@ end
 return {count, ttl}
 `;
 
-/**
- * Backend Upstash Redis via REST. On n'utilise jamais d'ARCGIS — les variables
- * Upstash sont totalement séparées et optionnelles.
- *
- * Aucune valeur de secret n'est journalisée. En cas d'erreur réseau Upstash,
- * la requête laisse passer (fail-open) avec une trace stderr — un rate limit
- * cassé ne doit jamais bloquer le service.
- */
+/** Backend Redis REST. Une panne empêche l’admission de la requête MCP. */
 export class UpstashRedisRateLimitStore implements RateLimitStore {
   constructor(
     private readonly url: string,
@@ -116,7 +116,7 @@ export class UpstashRedisRateLimitStore implements RateLimitStore {
     } catch {
       signal?.throwIfAborted();
       logger.warn("rate_limit.store_error");
-      return { count: 1, resetAt: Date.now() + windowMs };
+      throw new RateLimitUnavailableError();
     }
   }
 }
@@ -130,7 +130,7 @@ let activeStoreType: RateLimitStoreType = "disabled";
  *
  * Choix :
  * - Upstash si `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` définis.
- * - Sinon mémoire.
+ * - Mémoire pour le développement local sans connexion Redis configurée.
  */
 export function getRateLimitStore(): { store: RateLimitStore; type: RateLimitStoreType } {
   if (activeStore !== null) return { store: activeStore, type: activeStoreType };
@@ -139,6 +139,10 @@ export function getRateLimitStore(): { store: RateLimitStore; type: RateLimitSto
   if (url && token) {
     activeStore = new UpstashRedisRateLimitStore(url, token);
     activeStoreType = "upstash";
+  } else if (isHostedRuntime() || url || token) {
+    activeStoreType = "unavailable";
+    logger.warn("rate_limit.store_error");
+    throw new RateLimitUnavailableError();
   } else {
     activeStore = new InMemoryRateLimitStore();
     activeStoreType = "memory";

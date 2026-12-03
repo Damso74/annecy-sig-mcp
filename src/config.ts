@@ -1,5 +1,9 @@
 const DEFAULT_BASE = "https://portailsig.annecy.fr/server/rest/services";
 
+export function isHostedRuntime(): boolean {
+  return process.env.VERCEL === "1" || process.env.VERCEL_ENV !== undefined || process.env.NODE_ENV === "production";
+}
+
 function readEnvInt(key: string, fallback: number): number {
   const raw = process.env[key];
   if (raw === undefined || raw === "") return fallback;

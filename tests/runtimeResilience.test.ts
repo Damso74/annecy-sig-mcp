@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearArcgisHttpCache, networkArcgisHttpClient } from "../src/arcgis/httpClient.js";
 import { loadConfig } from "../src/config.js";
-import { UpstashRedisRateLimitStore } from "../src/runtime/rateLimit.js";
+import { RateLimitUnavailableError, UpstashRedisRateLimitStore } from "../src/runtime/rateLimit.js";
 
 const arcgisBase = "https://arcgis.example.test/rest/services";
 const arcgisConfig = {
@@ -94,11 +94,12 @@ describe("Quota Redis", () => {
   it.each([
     ["un statut indisponible", () => Promise.resolve(new Response(null, { status: 503 }))],
     ["une erreur de transport", () => Promise.reject(new Error("Redis indisponible"))],
-  ] as const)("journalise le mode dégradé après %s", async (_kind, response) => {
+    ["un résultat Redis invalide", () => Promise.resolve(Response.json({ result: [1, -1] }))],
+  ] as const)("refuse le quota et journalise %s", async (_kind, response) => {
     fetchMock.mockImplementationOnce(response);
     const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    await expect(store.increment("quota", 1_500)).resolves.toEqual({ count: 1, resetAt: now + 1_500 });
+    await expect(store.increment("quota", 1_500)).rejects.toBeInstanceOf(RateLimitUnavailableError);
     expect(stderr).toHaveBeenCalledWith(expect.stringContaining('"event":"rate_limit.store_error"'));
   });
 });

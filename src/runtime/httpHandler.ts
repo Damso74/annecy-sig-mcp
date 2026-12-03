@@ -44,6 +44,7 @@ import {
   getClientIp,
   getRateLimitStore,
   HEAVY_TOOL_NAMES,
+  RateLimitUnavailableError,
 } from "./rateLimit.js";
 import { handleInternalHealth, handlePublicHealth } from "./httpHealth.js";
 import { logger, warnIfPublicTokenMissing } from "./logger.js";
@@ -279,7 +280,8 @@ export async function handleHttpMcpRequest(
       } finally {
         await server.close().catch(() => {});
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof RateLimitUnavailableError) return rpcError(503, -32031, error.message);
       if (!signal.aborted) logger.error("mcp.handler_error");
       return rpcError(500, -32603, "Erreur interne du serveur MCP HTTP.");
     }

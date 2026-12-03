@@ -306,12 +306,10 @@ V1.2 ajoute des verrous opérationnels autour du système Bearer existant
 - Les quotas IP et global s’appliquent avant l’authentification. Après celle-ci,
   le corps JSON est lu une fois, avec un plafond de 256 Kio, puis chaque appel
   lourd du lot consomme son quota horaire.
-- Backend par défaut : in-memory (`InMemoryRateLimitStore`), suffisant en
-  local et acceptable en single-instance Vercel. Pour multi-instance,
-  configurer Upstash Redis via `UPSTASH_REDIS_REST_URL` /
-  `UPSTASH_REDIS_REST_TOKEN` ; sinon le serveur retombe sur la mémoire et
-  `/api/health/internal` reflète `rateLimit.store = "memory"` plutôt que
-  `"upstash"`.
+- Le quota actif en environnement Vercel ou Node de production exige le
+  backend Upstash Redis partagé. En développement local sans configuration
+  Redis, le compteur reste en mémoire. Un backend absent, incomplet ou en
+  panne produit un HTTP `503` avec le code JSON-RPC `-32031`.
 
 ### 14.2 Timeouts
 
