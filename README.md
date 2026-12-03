@@ -128,7 +128,6 @@ Détail complet, modèle de menace et procédure de divulgation responsable :
 
 | Risque | Fichiers |
 | --- | --- |
-| Les réponses ArcGIS ne sont pas bornées en octets. | [`httpClient.ts`](src/arcgis/httpClient.ts) |
 | Le quota Redis laisse passer les appels en cas de panne. Le quota mémoire s’applique par instance. | [`rateLimit.ts`](src/runtime/rateLimit.ts) |
 | Les entrées expirées du cache ArcGIS restent en mémoire jusqu’au remplacement de la même URL ou à la remise à zéro du cache. | [`httpClient.ts`](src/arcgis/httpClient.ts) |
 
@@ -200,6 +199,7 @@ Variables d'environnement à configurer dans **Project → Settings → Environm
 | `MAX_RESULT_LIMIT` | `1000` | Plafond résultats |
 | `MAX_SEARCH_RADIUS_METERS` | `5000` | Plafond rayon `search_nearby` |
 | `ARCGIS_TIMEOUT_MS` | `10000` | Timeout ArcGIS |
+| `ARCGIS_MAX_RESPONSE_BYTES` | `8388608` | Plafond du corps ArcGIS lu en flux, configurable jusqu’à 32 Mio |
 | `ARCGIS_CACHE_TTL_MS` | `300000` | Cache GET en mémoire (5 min) |
 | `MCP_REQUEST_TIMEOUT_MS` | `25000` | Timeout global d'une requête `/api/mcp` (V1.2) |
 | `MCP_HEAVY_TOOL_TIMEOUT_MS` | `20000` | Timeout des outils lourds (V1.2) |

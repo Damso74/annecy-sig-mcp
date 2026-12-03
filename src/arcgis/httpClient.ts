@@ -1,5 +1,6 @@
 import type { AppConfig } from "../config.js";
 import { AppError, isAppError } from "../utils/errors.js";
+import { BodyTooLargeError, readBoundedText } from "../utils/readBoundedText.js";
 import { assertArcgisUrl } from "./urls.js";
 
 /**
@@ -22,6 +23,7 @@ export interface ArcgisHttpClient {
 
 type CacheEntry = {
   expiresAt: number;
+  bytes: number;
   value: unknown;
 };
 
@@ -77,7 +79,7 @@ export const networkArcgisHttpClient: ArcgisHttpClient = {
     assertArcgisUrl(cfg.annecySigBaseUrl, url, cfg.allowedHost);
     const now = Date.now();
     const cached = networkCache.get(url);
-    if (cached && cached.expiresAt > now) {
+    if (cached && cached.expiresAt > now && cached.bytes <= cfg.arcgisMaxResponseBytes) {
       cacheHits++;
       return cached.value;
     }
@@ -87,6 +89,7 @@ export const networkArcgisHttpClient: ArcgisHttpClient = {
     const timeout = setTimeout(() => controller.abort(), cfg.arcgisTimeoutMs);
     const signal = cfg.requestSignal ? AbortSignal.any([controller.signal, cfg.requestSignal]) : controller.signal;
     let text: string;
+    let bytes: number;
     try {
       const res = await fetch(url, { method: "GET", redirect: "manual", signal });
       if (!res.ok) {
@@ -98,8 +101,7 @@ export const networkArcgisHttpClient: ArcgisHttpClient = {
           hint: "Vérifier la disponibilité du portail SIG.",
         });
       }
-      text = await res.text();
-      signal.throwIfAborted();
+      ({ text, bytes } = await readBoundedText(res, cfg.arcgisMaxResponseBytes, signal));
     } catch (error) {
       cfg.requestSignal?.throwIfAborted();
       if (controller.signal.aborted) {
@@ -111,6 +113,12 @@ export const networkArcgisHttpClient: ArcgisHttpClient = {
       }
       if (isAppError(error)) throw error;
       lastArcgisErrorAt = Date.now();
+      if (error instanceof BodyTooLargeError) {
+        lastArcgisErrorMessage = "Réponse ArcGIS trop volumineuse.";
+        throw new AppError("ARCGIS_ERROR", lastArcgisErrorMessage, {
+          details: { maxBytes: cfg.arcgisMaxResponseBytes },
+        });
+      }
       lastArcgisErrorMessage = "Erreur de transport ArcGIS.";
       throw new AppError("ARCGIS_ERROR", lastArcgisErrorMessage, { cause: error });
     } finally {
@@ -120,7 +128,7 @@ export const networkArcgisHttpClient: ArcgisHttpClient = {
       const parsed = JSON.parse(text) as unknown;
       const ttl = ttlFor(url, cfg);
       if (ttl > 0) {
-        networkCache.set(url, { expiresAt: now + ttl, value: parsed });
+        networkCache.set(url, { expiresAt: now + ttl, bytes, value: parsed });
       }
       return parsed;
     } catch {

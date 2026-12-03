@@ -32,6 +32,7 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { errorMessages, toolErrorCode } from "../utils/errors.js";
+import { BodyTooLargeError, readBoundedText } from "../utils/readBoundedText.js";
 import { loadConfig, PUBLIC_HTTP_POLICY, type AppConfig } from "../config.js";
 import { assertConfigLimits } from "../utils/validation.js";
 import { createAnnecySigMcpServer } from "../server.js";
@@ -133,38 +134,14 @@ function hasJsonRpcHeaders(req: Request): boolean {
 }
 
 async function readJsonBody(req: Request, signal: AbortSignal): Promise<{ body: unknown } | { error: Response }> {
-  const tooLarge = () => ({ error: rpcError(413, -32000, "Request body too large") });
-  if (Number(req.headers.get("content-length")) > MAX_REQUEST_BYTES) {
-    void req.body?.cancel().catch(() => {});
-    return tooLarge();
-  }
-  const parseError = () => ({ error: rpcError(400, -32700, "Parse error: Invalid JSON") });
-  if (!req.body) return parseError();
-  const reader = req.body.getReader();
-  const cancel = () => { void reader.cancel().catch(() => {}); };
-  signal.addEventListener("abort", cancel, { once: true });
   try {
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let text = "";
-    let bytes = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      signal.throwIfAborted();
-      if (done) return { body: JSON.parse(text + decoder.decode()) as unknown };
-      bytes += value.byteLength;
-      if (bytes > MAX_REQUEST_BYTES) {
-        cancel();
-        return tooLarge();
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-  } catch {
-    cancel();
+    const { text } = await readBoundedText(req, MAX_REQUEST_BYTES, signal);
+    return { body: JSON.parse(text) as unknown };
+  } catch (error) {
     signal.throwIfAborted();
-    return parseError();
-  } finally {
-    signal.removeEventListener("abort", cancel);
-    reader.releaseLock();
+    return { error: error instanceof BodyTooLargeError
+      ? rpcError(413, -32000, "Request body too large")
+      : rpcError(400, -32700, "Parse error: Invalid JSON") };
   }
 }
 

@@ -53,6 +53,7 @@ export interface AppConfig {
   maxResultLimit: number;
   defaultMode: "public" | "internal";
   arcgisTimeoutMs: number;
+  arcgisMaxResponseBytes: number;
   arcgisCacheTtlMs: number;
   /** TTL spécifique pour les schémas de couches (`?f=pjson`) — change rarement. */
   arcgisMetadataCacheTtlMs: number;
@@ -125,6 +126,7 @@ export function loadConfig(): AppConfig {
     maxResultLimit: Math.max(maxResultLimit, 1),
     defaultMode: readEnvMode("DEFAULT_MODE", "public"),
     arcgisTimeoutMs: Math.max(arcgisTimeoutMs, 500),
+    arcgisMaxResponseBytes: Math.min(32 * 1024 * 1024, Math.max(1, readEnvInt("ARCGIS_MAX_RESPONSE_BYTES", 8 * 1024 * 1024))),
     arcgisCacheTtlMs: Math.max(arcgisCacheTtlMs, 0),
     arcgisMetadataCacheTtlMs: Math.max(arcgisMetadataCacheTtlMs, 0),
     reportOutputDir: process.env.REPORT_OUTPUT_DIR ?? "outputs",
