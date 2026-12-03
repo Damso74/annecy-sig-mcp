@@ -288,12 +288,13 @@ export function getClientIp(req: Request): string {
  * volontairement l'IP brute du payload.
  */
 export function buildRateLimitedResponse(retryAfterSeconds: number): Response {
+  const wait = `${retryAfterSeconds} seconde${retryAfterSeconds === 1 ? "" : "s"}`;
   return new Response(
     JSON.stringify({
       jsonrpc: "2.0",
       error: {
         code: -32029,
-        message: "Rate limit exceeded",
+        message: `Limite de requêtes atteinte. Réessayez dans ${wait}.`,
         data: { retryAfterSeconds },
       },
       id: null,

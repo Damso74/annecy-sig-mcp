@@ -101,6 +101,9 @@ function corsHeaders(cfg: AppConfig, requestOrigin: string | null): Record<strin
 function withCorsHeaders(response: Response, cfg: AppConfig, requestOrigin: string | null): Response {
   const headers = new Headers(response.headers);
   for (const [k, v] of Object.entries(corsHeaders(cfg, requestOrigin))) headers.set(k, v);
+  if (headers.has("retry-after") && headers.has("access-control-allow-origin")) {
+    headers.append("access-control-expose-headers", "Retry-After");
+  }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -108,16 +111,26 @@ function withCorsHeaders(response: Response, cfg: AppConfig, requestOrigin: stri
   });
 }
 
-const MAX_REQUEST_BYTES = 256 * 1024;
+const MAX_REQUEST_KIB = 256;
+const MAX_REQUEST_BYTES = MAX_REQUEST_KIB * 1024;
+const invalidJsonMessage = "Le corps de la requête contient du JSON invalide. Vérifiez sa syntaxe.";
 
 function rpcError(status: number, code: number, message: string, headers?: Record<string, string>): Response {
   return Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status, headers });
 }
 
+const rpcMessages: Partial<Record<number, string>> = {
+  [-32700]: invalidJsonMessage,
+  [-32600]: "La requête MCP est invalide. Vérifiez le format JSON-RPC de votre client.",
+  [-32601]: "Méthode MCP inconnue. Vérifiez le nom de la méthode.",
+  [-32602]: "Paramètres invalides. Vérifiez les champs requis et leurs types.",
+  [-32603]: "Erreur interne du serveur MCP. Réessayez dans quelques instants.",
+};
+
 function publicRpcMessage(message: JSONRPCMessage): JSONRPCMessage {
   if ("error" in message) {
     const { code } = message.error;
-    return { ...message, error: { code, message: "Requête MCP refusée." } };
+    return { ...message, error: { code, message: rpcMessages[code] ?? "Requête MCP refusée." } };
   }
   if ("result" in message && message.result.isError === true) {
     const code = toolErrorCode(message.result);
@@ -141,8 +154,8 @@ async function readJsonBody(req: Request, signal: AbortSignal): Promise<{ body: 
   } catch (error) {
     signal.throwIfAborted();
     return { error: error instanceof BodyTooLargeError
-      ? rpcError(413, -32000, "Request body too large")
-      : rpcError(400, -32700, "Parse error: Invalid JSON") };
+      ? rpcError(413, -32000, `La requête dépasse ${MAX_REQUEST_KIB} Kio. Réduisez sa taille ou envoyez plusieurs requêtes.`)
+      : rpcError(400, -32700, invalidJsonMessage) };
   }
 }
 
@@ -171,8 +184,8 @@ async function withRequestBudget(
     else timer = setTimeout(() => controller.abort(), remaining);
   };
   const error = () => req.signal.aborted
-    ? rpcError(408, -32030, "Request cancelled")
-    : rpcError(504, -32030, "Request timeout");
+    ? rpcError(408, -32030, "La requête a été annulée.")
+    : rpcError(504, -32030, "Le serveur n’a pas répondu à temps. Réduisez le volume de la requête si possible, puis réessayez.");
   if (signal.aborted) return error();
   let onAbort!: () => void;
   const aborted = new Promise<Response>(resolve => {
@@ -283,7 +296,10 @@ export async function handleHttpMcpRequest(
     } catch (error) {
       if (error instanceof RateLimitUnavailableError) {
         const headers = error.retryAfterSeconds === undefined ? undefined : { "retry-after": String(error.retryAfterSeconds) };
-        return rpcError(503, -32031, error.message, headers);
+        const message = headers
+          ? "Le service de quota est temporairement indisponible. Réessayez dans quelques instants."
+          : "Le service de quota est indisponible. Contactez l’assistance si le problème persiste.";
+        return rpcError(503, -32031, message, headers);
       }
       if (!signal.aborted) logger.error("mcp.handler_error");
       return rpcError(500, -32603, "Erreur interne du serveur MCP HTTP.");

@@ -6,10 +6,10 @@ export type ErrorCode =
   | "INTERNAL_ERROR";
 
 export const errorMessages: Record<ErrorCode, string> = {
-  VALIDATION_ERROR: "Paramètres invalides.",
+  VALIDATION_ERROR: "Paramètres invalides. Vérifiez les champs requis, leurs types et les valeurs acceptées.",
   NOT_FOUND: "Ressource introuvable.",
   FORBIDDEN: "Accès refusé.",
-  ARCGIS_ERROR: "Le service ArcGIS n’a pas pu répondre.",
+  ARCGIS_ERROR: "Le service ArcGIS n’a pas pu répondre. Réessayez dans quelques instants.",
   INTERNAL_ERROR: "Erreur interne du serveur MCP.",
 };
 

@@ -174,7 +174,7 @@ describe("Frontières de sécurité HTTP", () => {
     fetchMock.mockResolvedValueOnce(Response.json({ error: { code: 400, message: detail } }));
     const result = await callPublicTool("count_layer", { serviceKey: "equipements", layerId: 5 });
     expect(JSON.parse(result.content[0].text)).toEqual({
-      error: { code: "ARCGIS_ERROR", message: "Le service ArcGIS n’a pas pu répondre." },
+      error: { code: "ARCGIS_ERROR", message: "Le service ArcGIS n’a pas pu répondre. Réessayez dans quelques instants." },
     });
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(detail);
   });
@@ -182,7 +182,7 @@ describe("Frontières de sécurité HTTP", () => {
   it("renvoie le même format pour une erreur de validation du SDK", async () => {
     const result = await callPublicTool("list_services", { mode: "exemple-invalide" });
     expect(JSON.parse(result.content[0].text)).toEqual({
-      error: { code: "VALIDATION_ERROR", message: "Paramètres invalides." },
+      error: { code: "VALIDATION_ERROR", message: "Paramètres invalides. Vérifiez les champs requis, leurs types et les valeurs acceptées." },
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });

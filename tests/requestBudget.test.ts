@@ -39,7 +39,15 @@ it("borne le flux en octets sans Content-Length", async () => {
     controller.enqueue(new TextEncoder().encode("é".repeat(128 * 1024 + 1)));
     controller.close();
   } }));
-  expect((await handleHttpMcpRequest(req, { config: { ...config, remote } })).status).toBe(413);
+  const response = await handleHttpMcpRequest(req, { config: { ...config, remote } });
+  expect(response.status).toBe(413);
+  expect(await response.json()).toMatchObject({ error: { code: -32000, message: expect.stringContaining("256 Kio") } });
+});
+
+it("donne une action claire pour un corps JSON illisible", async () => {
+  const response = await handleHttpMcpRequest(send("{"), { config: { ...config, remote } });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ error: { code: -32700, message: expect.stringContaining("Vérifiez sa syntaxe") } });
 });
 
 it("annule la lecture du corps à l’expiration du budget global", async () => {
@@ -47,7 +55,9 @@ it("annule la lecture du corps à l’expiration du budget global", async () => 
   const cancel = vi.fn();
   const response = handleHttpMcpRequest(send(new ReadableStream({ cancel })), { config: { ...config, remote } });
   await vi.advanceTimersByTimeAsync(200);
-  expect((await response).status).toBe(504);
+  const result = await response;
+  expect(result.status).toBe(504);
+  expect(await result.json()).toMatchObject({ error: { code: -32030, message: expect.stringContaining("puis réessayez") } });
   expect(cancel).toHaveBeenCalledOnce();
 });
 

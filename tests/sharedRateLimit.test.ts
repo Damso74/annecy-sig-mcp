@@ -48,7 +48,7 @@ it.each(["production", "preview"])("refuse le mode hébergé %s sans backend par
   const response = await listTools();
   expect(response.status).toBe(503);
   expect(response.headers.has("retry-after")).toBe(false);
-  expect(await response.json()).toMatchObject({ error: { code: -32031 } });
+  expect(await response.json()).toMatchObject({ error: { code: -32031, message: expect.stringContaining("Contactez l’assistance") } });
   expect(getRateLimitStoreType()).toBe("unavailable");
 });
 
@@ -68,6 +68,8 @@ it("refuse quand Redis tombe en panne puis reprend avec le même backend", async
   const unavailable = await listTools();
   expect(unavailable.status).toBe(503);
   expect(unavailable.headers.get("retry-after")).toBe("2");
+  expect(unavailable.headers.get("access-control-expose-headers")).toBe("Retry-After");
+  expect(await unavailable.json()).toMatchObject({ error: { code: -32031, message: expect.stringContaining("Réessayez") } });
   expect((await listTools()).status).toBe(503);
   expect(fetchMock).toHaveBeenCalledTimes(1);
 
