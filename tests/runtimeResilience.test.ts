@@ -73,7 +73,8 @@ describe("Cache HTTP ArcGIS", () => {
 });
 
 describe("Quota Redis", () => {
-  const store = new UpstashRedisRateLimitStore(redisBase, randomUUID());
+  let store: UpstashRedisRateLimitStore;
+  beforeEach(() => { store = new UpstashRedisRateLimitStore(redisBase, randomUUID()); });
 
   it("pose le compteur et son expiration en une commande Redis", async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ result: [1, 1_500] }));
@@ -103,5 +104,34 @@ describe("Quota Redis", () => {
 
     await expect(store.increment("quota", 1_500)).rejects.toBeInstanceOf(RateLimitUnavailableError);
     expect(stderr).toHaveBeenCalledWith(expect.stringContaining('"event":"rate_limit.store_error"'));
+  });
+
+  it("interrompt une lecture Redis bloquée et ne renvoie pas la commande", async () => {
+    vi.useFakeTimers();
+    try {
+      let cancelled = false;
+      fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({ cancel() { cancelled = true; } })));
+      const deadline = expect(store.increment("quota", 1_500)).rejects.toMatchObject({ retryAfterSeconds: 2 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      await deadline;
+      expect(cancelled).toBe(true);
+      await expect(store.increment("quota", 1_500)).rejects.toBeInstanceOf(RateLimitUnavailableError);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("respecte une annulation client sans mettre Redis en période de repli", async () => {
+    const controller = new AbortController();
+    fetchMock.mockImplementationOnce(async (_url, init) => {
+      controller.abort();
+      init?.signal?.throwIfAborted();
+      throw new Error("Annulation manquante");
+    });
+    fetchMock.mockResolvedValueOnce(Response.json({ result: [1, 1_500] }));
+    await expect(store.increment("quota", 1_500, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(store.increment("quota", 1_500)).resolves.toMatchObject({ count: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

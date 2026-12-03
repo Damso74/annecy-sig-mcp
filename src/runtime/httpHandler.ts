@@ -110,8 +110,8 @@ function withCorsHeaders(response: Response, cfg: AppConfig, requestOrigin: stri
 
 const MAX_REQUEST_BYTES = 256 * 1024;
 
-function rpcError(status: number, code: number, message: string): Response {
-  return Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status });
+function rpcError(status: number, code: number, message: string, headers?: Record<string, string>): Response {
+  return Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status, headers });
 }
 
 function publicRpcMessage(message: JSONRPCMessage): JSONRPCMessage {
@@ -281,7 +281,10 @@ export async function handleHttpMcpRequest(
         await server.close().catch(() => {});
       }
     } catch (error) {
-      if (error instanceof RateLimitUnavailableError) return rpcError(503, -32031, error.message);
+      if (error instanceof RateLimitUnavailableError) {
+        const headers = error.retryAfterSeconds === undefined ? undefined : { "retry-after": String(error.retryAfterSeconds) };
+        return rpcError(503, -32031, error.message, headers);
+      }
       if (!signal.aborted) logger.error("mcp.handler_error");
       return rpcError(500, -32603, "Erreur interne du serveur MCP HTTP.");
     }

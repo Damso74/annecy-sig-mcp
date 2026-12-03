@@ -33,6 +33,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 it("garde un quota mémoire pour le développement local", async () => {
@@ -46,6 +47,7 @@ it.each(["production", "preview"])("refuse le mode hébergé %s sans backend par
   else vi.stubEnv("VERCEL_ENV", mode);
   const response = await listTools();
   expect(response.status).toBe(503);
+  expect(response.headers.has("retry-after")).toBe(false);
   expect(await response.json()).toMatchObject({ error: { code: -32031 } });
   expect(getRateLimitStoreType()).toBe("unavailable");
 });
@@ -57,11 +59,26 @@ it("signale une configuration Redis partielle en local", async () => {
 
 it("refuse quand Redis tombe en panne puis reprend avec le même backend", async () => {
   configureRedis();
+  vi.useFakeTimers({ toFake: ["performance"] });
+  const probe = Promise.withResolvers<Response>();
   const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockReturnValueOnce(probe.promise)
     .mockImplementation(async () => Response.json({ result: [1, 60_000] }));
   vi.stubGlobal("fetch", fetchMock);
+  const unavailable = await listTools();
+  expect(unavailable.status).toBe(503);
+  expect(unavailable.headers.get("retry-after")).toBe("2");
   expect((await listTools()).status).toBe(503);
-  expect((await listTools()).status).toBe(200);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  vi.advanceTimersByTime(2_000);
+  const resumed = listTools();
+  const other = await listTools();
+  expect(other.status).toBe(503);
+  expect(other.headers.get("retry-after")).toBe("1");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  probe.resolve(Response.json({ result: [1, 60_000] }));
+  expect((await resumed).status).toBe(200);
   expect(getRateLimitStoreType()).toBe("upstash");
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([redis, redis, redis]);
 });

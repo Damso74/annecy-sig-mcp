@@ -42,7 +42,7 @@ export interface RateLimitStore {
 export type RateLimitStoreType = "memory" | "upstash" | "disabled" | "unavailable";
 
 export class RateLimitUnavailableError extends Error {
-  constructor() {
+  constructor(readonly retryAfterSeconds?: number) {
     super("Service de quota indisponible.");
   }
 }
@@ -89,17 +89,31 @@ return {count, ttl}
 `;
 
 const MAX_REDIS_RESPONSE_BYTES = 4_096;
+const REDIS_TIMEOUT_MS = 1_000;
+const REDIS_COOLDOWN_MS = 2_000;
 
 /** Backend Redis REST. Une panne empêche l’admission de la requête MCP. */
 export class UpstashRedisRateLimitStore implements RateLimitStore {
+  private blockedUntil = 0;
+  private probing = false;
+
   constructor(
     private readonly url: string,
     private readonly token: string,
   ) {}
 
   async increment(key: string, windowMs: number, signal?: AbortSignal): Promise<RateLimitState> {
-    const requestSignal = signal ?? new AbortController().signal;
-    requestSignal.throwIfAborted();
+    signal?.throwIfAborted();
+    const remaining = this.blockedUntil - performance.now();
+    if (remaining > 0 || this.probing) {
+      throw new RateLimitUnavailableError(Math.max(1, Math.ceil(remaining / 1_000)));
+    }
+    const isProbe = this.blockedUntil !== 0;
+    if (isProbe) this.probing = true;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REDIS_TIMEOUT_MS);
+    const requestSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
     try {
       const response = await fetch(this.url, {
         method: "POST",
@@ -120,12 +134,17 @@ export class UpstashRedisRateLimitStore implements RateLimitStore {
           !Number.isSafeInteger(result[1]) || result[1] < 0) {
         throw new Error("Réponse de quota Redis invalide");
       }
-      signal?.throwIfAborted();
+      requestSignal.throwIfAborted();
+      if (isProbe) this.blockedUntil = 0;
       return { count: result[0], resetAt: Date.now() + result[1] };
     } catch {
       signal?.throwIfAborted();
+      this.blockedUntil = performance.now() + REDIS_COOLDOWN_MS;
       logger.warn("rate_limit.store_error");
-      throw new RateLimitUnavailableError();
+      throw new RateLimitUnavailableError(REDIS_COOLDOWN_MS / 1_000);
+    } finally {
+      clearTimeout(timer);
+      if (isProbe) this.probing = false;
     }
   }
 }
