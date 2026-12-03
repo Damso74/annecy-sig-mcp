@@ -232,7 +232,9 @@ export async function handleHttpMcpRequest(
     try {
       signal.throwIfAborted();
       const ip = getClientIp(req);
-      const store = cfg.remote.rateLimitEnabled ? getRateLimitStore().store : undefined;
+      const store = cfg.remote.rateLimitEnabled
+        ? getRateLimitStore({ requireShared: cfg.remote.rateLimitRequireShared }).store
+        : undefined;
       // Les quotas IP et global protègent aussi les requêtes sans authentification.
       if (store) {
         const decision = await evaluateRateLimit(store, {

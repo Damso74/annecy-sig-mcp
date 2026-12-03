@@ -18,7 +18,7 @@ import { PUBLIC_HTTP_POLICY, type AppConfig } from "../config.js";
 import { SERVER_VERSION } from "./version.js";
 import { getArcgisHttpStats } from "../arcgis/httpClient.js";
 import { getLoggerStats } from "./logger.js";
-import { getRateLimitStoreType } from "./rateLimit.js";
+import { getRateLimitStore, RateLimitUnavailableError, type RateLimitStoreType } from "./rateLimit.js";
 import { checkBearer } from "./httpAuth.js";
 
 const HEALTH_BOOTED_AT = Date.now();
@@ -56,6 +56,17 @@ export interface InternalHealthOptions {
   cfg: AppConfig;
 }
 
+function getHealthRateLimitStoreType(remote: AppConfig["remote"]): RateLimitStoreType {
+  if (!remote.rateLimitEnabled) return "disabled";
+  // La fonction Vercel de santé peut démarrer indépendamment de /api/mcp.
+  try {
+    return getRateLimitStore({ requireShared: remote.rateLimitRequireShared }).type;
+  } catch (error) {
+    if (error instanceof RateLimitUnavailableError) return "unavailable";
+    throw error;
+  }
+}
+
 /** Diagnostic détaillé avec authentification admin. */
 export async function handleInternalHealth(
   req: Request,
@@ -73,8 +84,6 @@ export async function handleInternalHealth(
 
   const arcgis = getArcgisHttpStats();
   const tools = getLoggerStats();
-  const rateLimitStoreType = getRateLimitStoreType();
-
   return jsonResponse(200, {
     status: "ok",
     server: "annecy-sig-mcp",
@@ -95,7 +104,7 @@ export async function handleInternalHealth(
     },
     rateLimit: {
       enabled: cfg.remote.rateLimitEnabled,
-      storeType: rateLimitStoreType,
+      storeType: getHealthRateLimitStoreType(cfg.remote),
       ipPerMinute: cfg.remote.rateLimitIpPerMinute,
       globalPerMinute: cfg.remote.rateLimitGlobalPerMinute,
       heavyToolPerHour: cfg.remote.rateLimitHeavyToolPerHour,

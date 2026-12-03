@@ -89,6 +89,11 @@ export interface AppConfig {
     heavyToolTimeoutMs: number;
     /** Active le rate limiting (défaut `true`). */
     rateLimitEnabled: boolean;
+    /**
+     * Exige le backend Redis partagé (défaut `false`). Sans lui, `/api/mcp`
+     * répond `503` au lieu de se replier sur le quota mémoire par instance.
+     */
+    rateLimitRequireShared: boolean;
     /** Limite IP/minute (défaut 60). */
     rateLimitIpPerMinute: number;
     /** Limite globale /api/mcp/minute (défaut 300). */
@@ -145,6 +150,7 @@ export function loadConfig(): AppConfig {
       requestTimeoutMs: Math.max(1_000, readEnvInt("MCP_REQUEST_TIMEOUT_MS", 25_000)),
       heavyToolTimeoutMs: Math.max(1_000, readEnvInt("MCP_HEAVY_TOOL_TIMEOUT_MS", 20_000)),
       rateLimitEnabled: readEnvBool("MCP_RATE_LIMIT_ENABLED", true),
+      rateLimitRequireShared: readEnvBool("MCP_RATE_LIMIT_REQUIRE_SHARED", false),
       rateLimitIpPerMinute: Math.max(1, readEnvInt("MCP_RATE_LIMIT_IP_PER_MINUTE", 60)),
       rateLimitGlobalPerMinute: Math.max(1, readEnvInt("MCP_RATE_LIMIT_GLOBAL_PER_MINUTE", 300)),
       rateLimitHeavyToolPerHour: Math.max(1, readEnvInt("MCP_RATE_LIMIT_HEAVY_TOOL_PER_HOUR", 30)),

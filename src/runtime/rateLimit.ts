@@ -15,7 +15,8 @@
  *   2. `UpstashRedisRateLimitStore` — backend Redis Upstash via REST (pas de
  *      driver natif), activé seulement si `UPSTASH_REDIS_REST_URL` *et*
  *      `UPSTASH_REDIS_REST_TOKEN` sont définis. Pas de fallback silencieux :
- *      le store choisi est tracé via `getRateLimitStoreType()`.
+ *      le store choisi est tracé via `getRateLimitStoreType()`, et le repli
+ *      mémoire en hébergé émet `rate_limit.memory_fallback` à l'initialisation.
  *
  * Les compteurs identifient l'IP par `x-forwarded-for` (premier saut) puis
  * `x-real-ip`, fallback `unknown`. L'IP n'est **jamais** renvoyée au client
@@ -158,22 +159,31 @@ let activeStoreType: RateLimitStoreType = "disabled";
  *
  * Choix :
  * - Upstash si `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` définis.
- * - Mémoire pour le développement local sans connexion Redis configurée.
+ * - Indisponible (503) si une seule des deux variables est définie, ou si
+ *   `requireShared` (`MCP_RATE_LIMIT_REQUIRE_SHARED=true`) est actif sans Redis.
+ * - Mémoire sinon ; en environnement hébergé, le quota n'est alors appliqué
+ *   que par instance et un avertissement est journalisé une fois.
  */
-export function getRateLimitStore(): { store: RateLimitStore; type: RateLimitStoreType } {
-  if (activeStore !== null) return { store: activeStore, type: activeStoreType };
+export function getRateLimitStore(
+  { requireShared = false }: { requireShared?: boolean } = {},
+): { store: RateLimitStore; type: RateLimitStoreType } {
+  if (activeStore !== null && !(requireShared && activeStoreType === "memory")) {
+    return { store: activeStore, type: activeStoreType };
+  }
   const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
   const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
   if (url && token) {
     activeStore = new UpstashRedisRateLimitStore(url, token);
     activeStoreType = "upstash";
-  } else if (isHostedRuntime() || url || token) {
+  } else if (requireShared || url || token) {
+    activeStore = null;
     activeStoreType = "unavailable";
-    logger.warn("rate_limit.store_error");
+    logger.warn("rate_limit.store_error", { reason: url || token ? "invalid" : "missing" });
     throw new RateLimitUnavailableError();
   } else {
     activeStore = new InMemoryRateLimitStore();
     activeStoreType = "memory";
+    if (isHostedRuntime()) logger.warn("rate_limit.memory_fallback", { reason: "missing" });
   }
   return { store: activeStore, type: activeStoreType };
 }

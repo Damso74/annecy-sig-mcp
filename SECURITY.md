@@ -306,10 +306,18 @@ V1.2 ajoute des verrous opérationnels autour du système Bearer existant
 - Les quotas IP et global s’appliquent avant l’authentification. Après celle-ci,
   le corps JSON est lu une fois, avec un plafond de 256 Kio, puis chaque appel
   lourd du lot consomme son quota horaire.
-- Le quota actif en environnement Vercel ou Node de production exige le
-  backend Upstash Redis partagé. En développement local sans configuration
-  Redis, le compteur reste en mémoire. Un backend absent, incomplet ou en
-  panne produit un HTTP `503` avec le code JSON-RPC `-32031`.
+- Le backend Upstash Redis partagé est recommandé en environnement Vercel ou
+  Node de production. Sans les deux variables Upstash, le compteur reste en
+  mémoire : chaque instance compte indépendamment, les limites effectives
+  peuvent donc être multipliées par le nombre d’instances actives et sont
+  remises à zéro à chaque démarrage à froid. En hébergement, ce repli émet
+  l’avertissement structuré `rate_limit.memory_fallback` à l’initialisation du
+  store et `/api/health/internal` expose `rateLimit.storeType: "memory"`.
+- `MCP_RATE_LIMIT_REQUIRE_SHARED=true` (défaut `false`) interdit ce repli :
+  sans Redis, `/api/mcp` répond HTTP `503` avec le code JSON-RPC `-32031`.
+- Une configuration Redis incomplète (une seule des deux variables) ou un
+  backend en panne produit toujours un HTTP `503` (`-32031`), quel que soit
+  l’environnement.
 
 ### 14.2 Timeouts
 

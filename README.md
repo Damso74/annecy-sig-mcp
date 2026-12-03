@@ -208,9 +208,10 @@ Variables d'environnement à configurer dans **Project → Settings → Environm
 | `MCP_RATE_LIMIT_IP_PER_MINUTE` | `60` | Limite par IP / minute |
 | `MCP_RATE_LIMIT_GLOBAL_PER_MINUTE` | `300` | Limite globale / minute |
 | `MCP_RATE_LIMIT_HEAVY_TOOL_PER_HOUR` | `30` | Limite outils lourds / IP / heure |
+| `MCP_RATE_LIMIT_REQUIRE_SHARED` | `false` | `true` : refuse `/api/mcp` (`503`) sans Redis partagé au lieu du repli mémoire |
 | `MCP_CORS_ALLOWED_ORIGINS` | `*` | CSV d'origines CORS — voir `.env.example` |
-| `UPSTASH_REDIS_REST_URL` | Requise avec quota actif en environnement hébergé | URL du quota partagé |
-| `UPSTASH_REDIS_REST_TOKEN` | Requis avec quota actif en environnement hébergé | Identifiant du quota partagé |
+| `UPSTASH_REDIS_REST_URL` | Recommandée en environnement hébergé (à définir avec le jeton) | URL du quota partagé |
+| `UPSTASH_REDIS_REST_TOKEN` | Recommandé en environnement hébergé (à définir avec l’URL) | Identifiant du quota partagé |
 
 Aucun token portail SIG n'est requis (lecture seule).
 
@@ -240,8 +241,10 @@ V1.2 ajoute :
 - **Auth Bearer mono-token** via `MCP_PUBLIC_READ_TOKEN` (rotation centralisée
   côté Vercel — voir `SECURITY.md`).
 - **Rate limiting** simple et configurable (par IP, global, outils lourds).
-  Backend mémoire en développement local. Un quota actif en hébergement
-  exige le backend Redis partagé.
+  Backend Redis partagé recommandé en hébergement ; sans lui, repli sur un
+  quota mémoire par instance (avertissement `rate_limit.memory_fallback`,
+  `storeType: "memory"` dans la santé interne). `MCP_RATE_LIMIT_REQUIRE_SHARED=true`
+  rend Redis obligatoire.
 - **Logs sanitisés** sur stderr uniquement (token, Authorization, séquences
   ressemblant à des secrets toujours redacted).
 - **Healthcheck public minimal** (pas d'uptime, pas de stats), healthcheck
