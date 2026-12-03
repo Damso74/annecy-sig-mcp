@@ -1,3 +1,4 @@
+import { deferred } from "./helpers/deferred.js";
 import { afterEach, expect, it } from "vitest";
 import { setArcgisHttpClient } from "../src/arcgis/httpClient.js";
 import { loadConfig } from "../src/config.js";
@@ -14,8 +15,8 @@ it.each([3, 6])("traite les couches en ordre avec au plus six appels à concurre
   let active = 0;
   let peak = 0;
   const starts: string[] = [];
-  const firstWave = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
+  const firstWave = deferred<void>();
+  const release = deferred<void>();
   setArcgisHttpClient({ async getJson(input) {
     const url = new URL(input);
     if (!url.pathname.endsWith("/query")) return { capabilities: "Query", fields: [] };

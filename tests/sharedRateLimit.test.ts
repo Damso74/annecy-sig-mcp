@@ -1,3 +1,4 @@
+import { deferred } from "./helpers/deferred.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
@@ -60,7 +61,7 @@ it("signale une configuration Redis partielle en local", async () => {
 it("refuse quand Redis tombe en panne puis reprend avec le même backend", async () => {
   configureRedis();
   vi.useFakeTimers({ toFake: ["performance"] });
-  const probe = Promise.withResolvers<Response>();
+  const probe = deferred<Response>();
   const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockReturnValueOnce(probe.promise)
     .mockImplementation(async () => Response.json({ result: [1, 60_000] }));
