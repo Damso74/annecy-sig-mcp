@@ -15,6 +15,8 @@ export type EsriLayerMetadata = {
   maxRecordCount?: number;
   objectIdField?: string;
   globalIdField?: string;
+  dateFieldsTimeReference?: { timeZone?: string } | null;
+  datesInUnknownTimeZone?: boolean;
   fields?: EsriField[];
   extent?: unknown;
   description?: string;

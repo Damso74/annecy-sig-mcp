@@ -125,6 +125,18 @@ describe("Frontières de sécurité HTTP", () => {
     expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get("f")).toBe("pjson");
   });
 
+  it("transmet le filtre de date normalisé à ArcGIS", async () => {
+    const field = getLayerEntry("equipements", 5)!.publicFields[0]!;
+    fetchMock.mockResolvedValueOnce(Response.json({ fields: [{ name: field, type: "esriFieldTypeDateOnly" }] }));
+    fetchMock.mockResolvedValueOnce(Response.json({ count: 2 }));
+    const result = await callPublicTool("count_layer", {
+      serviceKey: "equipements", layerId: 5,
+      filters: [{ field, op: "gte", value: "2024-02-29" }],
+    });
+    expect(result.isError).not.toBe(true);
+    expect(new URL(String(fetchMock.mock.calls[1]?.[0])).searchParams.get("where")).toBe(`${field} >= date '2024-02-29'`);
+  });
+
   it("renvoie un code stable quand ArcGIS fournit un diagnostic libre", async () => {
     const detail = "Diagnostic synthétique du serveur amont";
     fetchMock.mockResolvedValueOnce(Response.json({ error: { code: 400, message: detail } }));

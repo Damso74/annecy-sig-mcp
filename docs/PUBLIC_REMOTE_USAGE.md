@@ -70,8 +70,19 @@ en HTTP. Envoyez jusqu’à cinq objets `{field, op, value}` combinés par `AND`
 Choisissez un champ public indiqué par `describe_layer`, un opérateur parmi
 `eq`, `ne`, `lt`, `lte`, `gt`, `gte` et une valeur numérique ou textuelle de
 80 caractères au plus. Les valeurs sont contrôlées contre les métadonnées
-ArcGIS avant la requête. Seuls les champs texte et numériques sont pris en
-charge. `where` est réservé au transport stdio.
+ArcGIS avant la requête. Les types acceptés sont le texte, les nombres et les
+types temporels suivants.
+
+| Type ArcGIS | Format de `value` |
+| --- | --- |
+| `DateOnly` | `2026-02-28` |
+| `TimeOnly` | `14:30:00` |
+| `TimestampOffset` | `2026-02-28T14:30:00.125+01:00` ou avec suffixe `Z` |
+| `Date` | `2026-02-28T14:30:00Z` pour une couche UTC ou sans fuseau déclaré |
+
+La syntaxe suit les [requêtes standardisées ArcGIS](https://developers.arcgis.com/rest/services-reference/enterprise/query-map-service-layer/).
+
+`where` est réservé au transport stdio.
 
 ### 2.3 Inventaire / arbitrages
 

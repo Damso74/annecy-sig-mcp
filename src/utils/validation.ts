@@ -32,9 +32,8 @@ export function prepareLayerWhere(input: LayerWhereInput, publicFields: readonly
   });
 }
 
-function valueMatchesField(type: string | undefined, value: string | number): boolean {
-  if (type === "esriFieldTypeString") return typeof value === "string";
-  if (typeof value !== "number" || !Number.isFinite(value)) return false;
+function valueMatchesNumberField(type: string | undefined, value: number): boolean {
+  if (!Number.isFinite(value)) return false;
   switch (type) {
     case "esriFieldTypeDouble": return true;
     case "esriFieldTypeSingle": return Number.isFinite(Math.fround(value));
@@ -46,16 +45,46 @@ function valueMatchesField(type: string | undefined, value: string | number): bo
   }
 }
 
+const calendarDate = /^\d{4}-\d{2}-\d{2}$/;
+const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
+const offsetTimestamp = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(\.\d{1,3})?(Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/;
+
+function isCalendarDate(value: string): boolean {
+  return calendarDate.test(value) && !value.startsWith("0000") &&
+    new Date(`${value}T00:00:00Z`).toJSON()?.slice(0, 10) === value;
+}
+
+function filterLiteral(type: string | undefined, value: string | number, metadata: EsriLayerMetadata): string | undefined {
+  if (typeof value === "number") return valueMatchesNumberField(type, value) ? String(value) : undefined;
+  if (type === "esriFieldTypeString") return `'${value.replace(/'/g, "''")}'`;
+  if (type === "esriFieldTypeDateOnly" && isCalendarDate(value)) return `date '${value}'`;
+  if (type === "esriFieldTypeTimeOnly" && clockTime.test(value)) return `time '${value}'`;
+  if (type !== "esriFieldTypeDate" && type !== "esriFieldTypeTimestampOffset") return undefined;
+
+  const [, date, time, fraction, offset] = offsetTimestamp.exec(value) ?? [];
+  if (!date || !time || !isCalendarDate(date) || !clockTime.test(time)) return undefined;
+  if (type === "esriFieldTypeTimestampOffset") {
+    return `timestamp '${date} ${time}${fraction ?? ""} ${offset === "Z" ? "+00:00" : offset}'`;
+  }
+  // ArcGIS interprète les dates historiques dans le fuseau défini par la couche.
+  const reference = metadata.dateFieldsTimeReference;
+  if (offset !== "Z" || fraction || metadata.datesInUnknownTimeZone) return undefined;
+  if (reference != null && (typeof reference.timeZone !== "string" || reference.timeZone.toUpperCase() !== "UTC")) {
+    return undefined;
+  }
+  return `timestamp '${date} ${time}'`;
+}
+
 export function resolveLayerWhere(prepared: PreparedLayerWhere, metadata: EsriLayerMetadata): string {
   if (typeof prepared === "string") return prepared;
   const fields = Array.isArray(metadata?.fields) ? metadata.fields : [];
   return prepared.map(({ field, op, value }) => {
     const actual = fields.find(candidate => typeof candidate?.name === "string" &&
       candidate.name.toLowerCase() === field.toLowerCase());
-    if (!actual || !fieldNamePattern.test(actual.name) || !valueMatchesField(actual.type, value)) {
+    const literal = actual && filterLiteral(actual.type, value, metadata);
+    if (!actual || !fieldNamePattern.test(actual.name) || literal === undefined) {
       throw new AppError("VALIDATION_ERROR", "Valeur incompatible avec le type ArcGIS du champ de filtre.");
     }
-    const literal = typeof value === "string" ? `'${value.replace(/'/g, "''")}'` : String(value);
     return `${actual.name} ${comparison[op]} ${literal}`;
   }).join(" AND ");
 }
