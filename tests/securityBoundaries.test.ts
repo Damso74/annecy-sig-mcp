@@ -1,11 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { queryLayerRequest } from "../src/arcgis/client.js";
 import { clearArcgisHttpCache, networkArcgisHttpClient } from "../src/arcgis/httpClient.js";
 import { loadConfig } from "../src/config.js";
 import { getLayerEntry } from "../src/registry.js";
 import { handleHttpInternalHealthRequest, handleHttpMcpRequest } from "../src/runtime/httpHandler.js";
 
 const fetchMock = vi.fn<typeof fetch>();
+
+const queryParams = {
+  serviceKey: "equipements", servicePath: "FLUX_SITE_INTERNET/EQUIPEMENTS/MapServer", layerId: 5,
+  where: "1=1", outFields: "OBJECTID", returnGeometry: true, outSR: 4326, limit: 5,
+};
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -34,6 +40,32 @@ function publicConfig() {
     },
   };
 }
+
+describe("Formats de réponse ArcGIS", () => {
+  it.each([new Response(null, { status: 406 }), Response.json({ error: { code: 400 } }), Response.json({})])(
+    "essaie Esri JSON lorsque le format GeoJSON est refusé ou absent", async primary => {
+      fetchMock.mockResolvedValueOnce(primary);
+      fetchMock.mockResolvedValueOnce(Response.json({ features: [{ attributes: { OBJECTID: 1 } }] }));
+      const result = await queryLayerRequest(queryParams, loadConfig());
+      expect(result).toMatchObject({ formatUsed: "json", features: [{ properties: { OBJECTID: 1 } }] });
+      expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).searchParams.get("f"))).toEqual(["geojson", "json"]);
+    },
+  );
+
+  it.each([new Response(null, { status: 403 }), new Response(null, { status: 503 }), Response.json({ error: { code: 499 } })])(
+    "propage les erreurs d’accès ou d’indisponibilité dès le premier appel", async primary => {
+      fetchMock.mockResolvedValueOnce(primary);
+      await expect(queryLayerRequest(queryParams, loadConfig())).rejects.toMatchObject({ code: "ARCGIS_ERROR" });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("distingue une réponse invalide d’une couche vide", async () => {
+    fetchMock.mockImplementation(async () => Response.json({}));
+    await expect(queryLayerRequest(queryParams, loadConfig())).rejects.toMatchObject({ code: "ARCGIS_ERROR" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
 
 async function callPublicTool(name: string, args: Record<string, unknown>) {
   const request = new Request("http://localhost/api/mcp", {

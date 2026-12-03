@@ -63,15 +63,26 @@ function parseQueryBody(body: unknown, format: "geojson" | "json"): ParsedQueryR
     }
   }
   const q = body as EsriQueryResponse;
-  const feats = q.features ?? [];
+  if (!Array.isArray(q?.features)) {
+    throw new AppError("ARCGIS_ERROR", "Réponse de requête ArcGIS invalide.", { details: { context: "query" } });
+  }
   return {
     formatUsed: "json",
     rawExceeded: q.exceededTransferLimit === true,
-    features: feats.map(f => ({
+    features: q.features.map(f => ({
       geometry: f.geometry ?? null,
       properties: f.attributes ?? {},
     })),
   };
+}
+
+const formatRejectionCodes = new Set([400, 406, 415, 422]);
+
+function shouldRetryAsEsriJson(error: unknown): boolean {
+  if (!(error instanceof AppError) || error.code !== "ARCGIS_ERROR") return false;
+  const { status, code, context } = error.details ?? {};
+  const rejection = status ?? code;
+  return typeof rejection === "number" ? formatRejectionCodes.has(rejection) : context === "query";
 }
 
 export type QueryLayerParams = {
@@ -114,10 +125,12 @@ export async function queryLayerRequest(params: QueryLayerParams, cfg: AppConfig
     baseParams,
     "geojson",
   );
-  const body = await arcgisGet(tryGeojson, cfg);
   try {
+    const body = await arcgisGet(tryGeojson, cfg);
     return parseQueryBody(body, "geojson");
-  } catch {
+  } catch (error) {
+    cfg.requestSignal?.throwIfAborted();
+    if (!shouldRetryAsEsriJson(error)) throw error;
     const fallbackUrl = layerQueryUrl(
       cfg.annecySigBaseUrl,
       params.servicePath,
