@@ -69,7 +69,9 @@ Les outils `query_layer`, `search_nearby` et `count_layer` acceptent `filters`
 en HTTP. Envoyez jusqu’à cinq objets `{field, op, value}` combinés par `AND`.
 Choisissez un champ public indiqué par `describe_layer`, un opérateur parmi
 `eq`, `ne`, `lt`, `lte`, `gt`, `gte` et une valeur numérique ou textuelle de
-80 caractères au plus. `where` est réservé au transport stdio.
+80 caractères au plus. Les valeurs sont contrôlées contre les métadonnées
+ArcGIS avant la requête. Seuls les champs texte et numériques sont pris en
+charge. `where` est réservé au transport stdio.
 
 ### 2.3 Inventaire / arbitrages
 

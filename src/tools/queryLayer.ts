@@ -6,6 +6,7 @@ import { timestampMsToIsoString } from "../utils/dates.js";
 import { geometryIsNullOrEmpty, representativeLatLon } from "../utils/geometry.js";
 import { haversineMeters } from "../utils/distance.js";
 import {
+  prepareLayerWhere,
   resolveLayerWhere,
   type LayerWhereInput,
   getEffectiveFields,
@@ -209,7 +210,7 @@ async function runQueryLayerInner(
 ) {
   validateServiceLayer(input.serviceKey, input.layerId, input.mode);
   const entry = getLayerEntry(input.serviceKey, input.layerId)!;
-  const where = resolveLayerWhere(input, entry.publicFields);
+  const preparedWhere = prepareLayerWhere(input, entry.publicFields);
   const limit = parseLimit(input.limit ?? cfg.defaultResultLimit, cfg.defaultResultLimit, cfg.maxResultLimit);
   const offset = parseOffset(input.offset);
   const returnGeometry = input.returnGeometry !== false;
@@ -219,6 +220,7 @@ async function runQueryLayerInner(
 
   const warnings: string[] = [];
   const meta = await getLayerMetadata(input.serviceKey, cfg, entry.servicePath, input.layerId);
+  const where = resolveLayerWhere(preparedWhere, meta);
   const { arcgisFieldNames, missingRegistryFields } = resolveArcgisOutFields(requestedList, meta);
   if (missingRegistryFields.length) {
     const sample = missingRegistryFields.slice(0, 12).join(", ");
@@ -305,10 +307,11 @@ async function runSearchNearbyInner(
 ) {
   validateServiceLayer(input.serviceKey, input.layerId, input.mode);
   const entry = getLayerEntry(input.serviceKey, input.layerId)!;
-  const where = resolveLayerWhere(input, entry.publicFields);
+  const preparedWhere = prepareLayerWhere(input, entry.publicFields);
   const poolLimit = Math.min(cfg.maxResultLimit, Math.max(input.limit ?? cfg.defaultResultLimit, 500));
   const requestedList = [...getEffectiveFields(entry, input.mode)];
   const meta = await getLayerMetadata(input.serviceKey, cfg, entry.servicePath, input.layerId);
+  const where = resolveLayerWhere(preparedWhere, meta);
   const { arcgisFieldNames, missingRegistryFields } = resolveArcgisOutFields(requestedList, meta);
   const outFields = arcgisFieldNames.join(",");
 

@@ -1,33 +1,63 @@
 import { z } from "zod/v3";
 import { AppError } from "./errors.js";
 import type { AppConfig } from "../config.js";
+import type { EsriLayerMetadata } from "../arcgis/types.js";
 import { getLayerEntry, isServiceKeyAllowed, listLayerEntriesForService } from "../registry.js";
 
 export const modeSchema = z.enum(["public", "internal"]);
 
 const comparison = { eq: "=", ne: "<>", lt: "<", lte: "<=", gt: ">", gte: ">=" } as const;
+const fieldNamePattern = /^[a-z_]\w*$/i;
 export const layerFiltersSchema = z.array(z.object({
-  field: z.string().regex(/^[a-z_]\w*$/i).max(64),
+  field: z.string().regex(fieldNamePattern).max(64),
   op: z.enum(["eq", "ne", "lt", "lte", "gt", "gte"]),
   value: z.union([z.number().finite(), z.string().max(80).regex(/^[^\\\x00-\x1f\x7f]*$/u)]),
 }).strict()).max(5);
 
 export type LayerWhereInput = { where?: string; filters?: z.infer<typeof layerFiltersSchema> };
+type PreparedLayerWhere = string | NonNullable<LayerWhereInput["filters"]>;
 
-export function resolveLayerWhere(input: LayerWhereInput, publicFields: readonly string[]): string {
-  if (!input.filters) {
-    const where = (input.where ?? "1=1").trim();
+export function prepareLayerWhere(input: LayerWhereInput, publicFields: readonly string[]): PreparedLayerWhere {
+  if (!input.filters?.length) {
+    const where = (input.filters ? "1=1" : input.where ?? "1=1").trim();
     assertSafeWhere(where);
     return where;
   }
-  return input.filters.map(({ field, op, value }) => {
-    const canonical = publicFields.find(name => name.toLowerCase() === field.toLowerCase());
-    if (!canonical || !/^[a-z_]\w*$/i.test(canonical)) {
+  return input.filters.map(filter => {
+    const canonical = publicFields.find(name => name.toLowerCase() === filter.field.toLowerCase());
+    if (!canonical || !fieldNamePattern.test(canonical)) {
       throw new AppError("VALIDATION_ERROR", "Champ de filtre absent des champs publics de la couche.");
     }
+    return { ...filter, field: canonical };
+  });
+}
+
+function valueMatchesField(type: string | undefined, value: string | number): boolean {
+  if (type === "esriFieldTypeString") return typeof value === "string";
+  if (typeof value !== "number" || !Number.isFinite(value)) return false;
+  switch (type) {
+    case "esriFieldTypeDouble": return true;
+    case "esriFieldTypeSingle": return Number.isFinite(Math.fround(value));
+    case "esriFieldTypeSmallInteger": return Number.isInteger(value) && value >= -32_768 && value <= 32_767;
+    case "esriFieldTypeInteger": return Number.isInteger(value) && value >= -2_147_483_648 && value <= 2_147_483_647;
+    case "esriFieldTypeBigInteger": return Number.isSafeInteger(value);
+    case "esriFieldTypeOID": return Number.isSafeInteger(value) && value >= 0;
+    default: return false;
+  }
+}
+
+export function resolveLayerWhere(prepared: PreparedLayerWhere, metadata: EsriLayerMetadata): string {
+  if (typeof prepared === "string") return prepared;
+  const fields = Array.isArray(metadata?.fields) ? metadata.fields : [];
+  return prepared.map(({ field, op, value }) => {
+    const actual = fields.find(candidate => typeof candidate?.name === "string" &&
+      candidate.name.toLowerCase() === field.toLowerCase());
+    if (!actual || !fieldNamePattern.test(actual.name) || !valueMatchesField(actual.type, value)) {
+      throw new AppError("VALIDATION_ERROR", "Valeur incompatible avec le type ArcGIS du champ de filtre.");
+    }
     const literal = typeof value === "string" ? `'${value.replace(/'/g, "''")}'` : String(value);
-    return `${canonical} ${comparison[op]} ${literal}`;
-  }).join(" AND ") || "1=1";
+    return `${actual.name} ${comparison[op]} ${literal}`;
+  }).join(" AND ");
 }
 
 const DANGEROUS_WHERE = /(;|\bDROP\b|\bDELETE\b|\bUPDATE\b|\bINSERT\b|\bALTER\b|\btoken\b|\bpassword\b)/i;

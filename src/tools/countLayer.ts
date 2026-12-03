@@ -1,8 +1,8 @@
 import type { AppConfig } from "../config.js";
 import { getLayerEntry } from "../registry.js";
 import type { VisibilityMode } from "../registry.js";
-import { countLayerRequest } from "../arcgis/client.js";
-import { resolveLayerWhere, validateServiceLayer, type LayerWhereInput } from "../utils/validation.js";
+import { countLayerRequest, getLayerMetadata } from "../arcgis/client.js";
+import { prepareLayerWhere, resolveLayerWhere, validateServiceLayer, type LayerWhereInput } from "../utils/validation.js";
 
 export async function runCountLayer(
   cfg: AppConfig,
@@ -10,7 +10,10 @@ export async function runCountLayer(
 ) {
   validateServiceLayer(input.serviceKey, input.layerId, input.mode);
   const entry = getLayerEntry(input.serviceKey, input.layerId)!;
-  const where = resolveLayerWhere(input, entry.publicFields);
+  const preparedWhere = prepareLayerWhere(input, entry.publicFields);
+  const where = typeof preparedWhere === "string" ? preparedWhere : resolveLayerWhere(
+    preparedWhere, await getLayerMetadata(input.serviceKey, cfg, entry.servicePath, input.layerId),
+  );
   const count = await countLayerRequest(cfg, entry.servicePath, input.layerId, where);
   return {
     serviceKey: input.serviceKey,

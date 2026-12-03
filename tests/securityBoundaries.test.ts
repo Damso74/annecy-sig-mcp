@@ -99,14 +99,30 @@ describe("Frontières de sécurité HTTP", () => {
   });
 
   it("canonise les champs et échappe le texte du filtre destiné à ArcGIS", async () => {
-    const field = getLayerEntry("equipements", 5)!.publicFields[0]!;
+    const field = getLayerEntry("equipements", 5)!.publicFields.find(name => name.toLowerCase() !== "objectid")!;
+    const actual = field.toUpperCase();
+    fetchMock.mockResolvedValueOnce(Response.json({ fields: [{ name: actual, type: "esriFieldTypeString" }] }));
     fetchMock.mockResolvedValueOnce(Response.json({ count: 2 }));
     const result = await callPublicTool("count_layer", {
       serviceKey: "equipements", layerId: 5,
       filters: [{ field: field.toUpperCase(), op: "eq", value: "Banc d'essai" }],
     });
     expect(result.isError).not.toBe(true);
-    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get("where")).toBe(`${field} = 'Banc d''essai'`);
+    expect(new URL(String(fetchMock.mock.calls[1]?.[0])).searchParams.get("where")).toBe(`${actual} = 'Banc d''essai'`);
+  });
+
+  it.each(["query_layer", "count_layer", "search_nearby"])("%s rejette un type ArcGIS incompatible avant le prédicat", async name => {
+    const field = getLayerEntry("equipements", 5)!.publicFields[0]!;
+    fetchMock.mockResolvedValueOnce(Response.json({ fields: [{ name: field, type: "esriFieldTypeOID" }] }));
+    const result = await callPublicTool(name, {
+      serviceKey: "equipements", layerId: 5,
+      filters: [{ field, op: "eq", value: "incompatible" }],
+      ...(name === "search_nearby" ? { lat: 0, lon: 0 } : {}),
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get("f")).toBe("pjson");
   });
 
   it("renvoie un code stable quand ArcGIS fournit un diagnostic libre", async () => {
