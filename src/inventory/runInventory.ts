@@ -28,6 +28,8 @@ export async function runInventoryAllLayers(cfg: AppConfig, input: InventoryRunI
     mode,
     fast,
     effectiveSampleLimit,
+    // Deux requêtes indépendantes par couche, dans la limite de six appels ArcGIS simultanés.
+    overlapLayerQueries: concurrency <= 3,
     samplingMode,
     metaCache,
   };
