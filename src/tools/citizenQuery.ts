@@ -25,7 +25,7 @@ import type { AppConfig } from "../config.js";
 import { runRecommendLayersForIntent } from "./recommendLayersForIntent.js";
 import { runQueryLayer, runSearchNearby } from "./queryLayer.js";
 import { runSearchPublicWorksNearby, runListPublicWorks } from "./publicWorks.js";
-import { isAppError } from "../utils/errors.js";
+import { errorCode, errorMessages } from "../utils/errors.js";
 
 /**
  * Disclaimers récurrents dans la sortie. On les concentre ici pour rester
@@ -182,38 +182,14 @@ export function isOutOfScopeIntent(query: string): boolean {
   return false;
 }
 
-interface ItemFromArcgisFeature {
-  properties?: Record<string, unknown>;
-  geometry?: unknown;
-}
-
-function extractLabel(props: Record<string, unknown> | undefined): string | undefined {
-  if (!props) return undefined;
-  for (const key of ["denomination", "nom", "titre", "titre_public", "site", "label"]) {
-    const v = props[key];
-    if (typeof v === "string" && v.trim().length > 0) return v;
-  }
-  return undefined;
-}
-
-function extractAddress(props: Record<string, unknown> | undefined): string | undefined {
-  if (!props) return undefined;
-  const adresse = props["adresse"];
-  const commune = props["commune"] ?? props["commune_deleguee"] ?? props["secteur_public"];
-  const parts: string[] = [];
-  if (typeof adresse === "string" && adresse.trim().length > 0) parts.push(adresse);
-  if (typeof commune === "string" && commune.trim().length > 0) parts.push(commune);
-  return parts.length > 0 ? parts.join(", ") : undefined;
-}
-
-function buildItem(feature: ItemFromArcgisFeature, distance?: number): CitizenQueryItem {
-  const props = feature.properties ?? undefined;
+function buildItem(feature: Record<string, unknown>): CitizenQueryItem {
+  const { name, address, commune, distanceMeters, geometry } = feature;
+  const addressParts = [address, commune].filter(part => typeof part === "string" && part.trim() !== "");
   return {
-    label: extractLabel(props),
-    address: extractAddress(props),
-    distance_m: typeof distance === "number" ? distance : undefined,
-    properties: props,
-    geometry: feature.geometry,
+    label: typeof name === "string" && name.trim() !== "" ? name : undefined,
+    address: addressParts.join(", ") || undefined,
+    distance_m: typeof distanceMeters === "number" && Number.isFinite(distanceMeters) ? distanceMeters : undefined,
+    geometry,
   };
 }
 
@@ -321,14 +297,13 @@ export async function runCitizenQuery(
     try {
       return await handleWorksIntent(cfg, { ...input, query: trimmed });
     } catch (e) {
-      const message = isAppError(e) ? e.message : e instanceof Error ? e.message : "erreur interne";
       return {
         query: trimmed,
         status: "error",
         citizenAnswer:
           "Le service travaux est temporairement indisponible. Réessayez plus tard ou contactez la Ville d'Annecy.",
         items: [],
-        limitations: [NO_INVENTION_NOTE, message],
+        limitations: [NO_INVENTION_NOTE, errorMessages[errorCode(e)]],
         source: { type: "annecy_sig_mcp_citizen_router", mode: "public" },
       };
     }
@@ -388,11 +363,10 @@ export async function runCitizenQuery(
         limit: input.limit ?? 10,
         mode: "public",
       });
-      const features = (out as { features?: Array<ItemFromArcgisFeature & { distance_m?: number }> }).features ?? [];
-      const items = features.map(f => buildItem(f, f.distance_m));
+      const items = out.features.map(buildItem);
       return {
         query: trimmed,
-        status: items.length > 0 ? "answered" : "answered",
+        status: "answered",
         citizenAnswer:
           items.length > 0
             ? `J'ai trouvé ${items.length} résultat(s) dans la couche « ${top.layerName} ». ${DISCLAIMER}`
@@ -411,8 +385,7 @@ export async function runCitizenQuery(
       limit: input.limit ?? 25,
       mode: "public",
     });
-    const features = (out as { features?: ItemFromArcgisFeature[] }).features ?? [];
-    const items = features.map(f => buildItem(f));
+    const items = out.features.map(buildItem);
     return {
       query: trimmed,
       status: "answered",
@@ -427,7 +400,6 @@ export async function runCitizenQuery(
       source: { type: "annecy_sig_mcp_citizen_router", mode: "public" },
     };
   } catch (e) {
-    const message = isAppError(e) ? e.message : e instanceof Error ? e.message : "erreur interne";
     return {
       query: trimmed,
       status: "error",
@@ -436,7 +408,7 @@ export async function runCitizenQuery(
       recommendedTool: top.suggestedCall.tool,
       recommendedArguments: top.suggestedCall.args,
       items: [],
-      limitations: [NO_INVENTION_NOTE, message],
+      limitations: [NO_INVENTION_NOTE, errorMessages[errorCode(e)]],
       source: { type: "annecy_sig_mcp_citizen_router", mode: "public" },
     };
   }

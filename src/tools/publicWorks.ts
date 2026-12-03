@@ -1,5 +1,5 @@
 import type { AppConfig } from "../config.js";
-import { AppError } from "../utils/errors.js";
+import { AppError, isAppError } from "../utils/errors.js";
 import { queryLayerRequest } from "../arcgis/client.js";
 import { lowerPropertyKeys } from "../utils/properties.js";
 import { timestampMsToIsoString } from "../utils/dates.js";
@@ -408,16 +408,8 @@ async function callPublicTravauxQuery(
   try {
     return await queryLayerRequest(params, cfg);
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    // ArcGIS répond typiquement 401/403/498/499 ou « Token Required » quand
-    // la couche n’est pas anonyme. On expose un message uniforme côté client.
-    if (
-      /token required/i.test(msg) ||
-      /unauthorized/i.test(msg) ||
-      /forbidden/i.test(msg) ||
-      /HTTP 40[13]/i.test(msg) ||
-      /HTTP 49[89]/i.test(msg)
-    ) {
+    const status = isAppError(e) ? e.details?.status ?? e.details?.code : undefined;
+    if (typeof status === "number" && [401, 403, 498, 499].includes(status)) {
       throw new AppError(
         "FORBIDDEN",
         "La couche travaux n’est pas accessible publiquement par ce serveur. Utiliser les canaux officiels ou le MCP local internal validé DSI.",
