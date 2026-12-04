@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { logger } from "../runtime/logger.js";
 
 /**
  * V1.0 — génération d’identifiants publics **opaques** pour les vues
@@ -37,12 +38,7 @@ export function getPublicWorkIdSalt(): string {
   if (raw && raw.trim() !== "") return raw.trim();
   if (!fallbackWarned) {
     fallbackWarned = true;
-    // stderr uniquement — jamais stdout (compat stdio MCP).
-    // eslint-disable-next-line no-console
-    console.error(
-      "[publicId] PUBLIC_WORK_ID_SALT non défini — fallback local utilisé. " +
-        "À définir impérativement en production Vercel.",
-    );
+    logger.warn("public_id.salt_missing");
   }
   return FALLBACK_SALT;
 }

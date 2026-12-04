@@ -78,7 +78,9 @@ describe("V0.9 — CONTRACT_POLICY (strict | warn | silent)", () => {
 
     expect(() => validateContract(SCHEMA, INVALID, "TestWarn")).not.toThrow();
     expect(stderrSpy).toHaveBeenCalledTimes(1);
-    expect(stderrSpy.mock.calls[0]?.[0]).toMatch(/TestWarn/);
+    const [line, ...extra] = stderrSpy.mock.calls[0]!;
+    expect(JSON.parse(String(line))).toMatchObject({ event: "contract.invalid", code: "VALIDATION_ERROR", issueCount: 2 });
+    expect(extra).toEqual([]);
     expect(stdoutSpy).not.toHaveBeenCalled();
 
     stderrSpy.mockRestore();

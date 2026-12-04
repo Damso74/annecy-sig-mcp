@@ -54,6 +54,8 @@ const FORBIDDEN_INTERNAL_TOOLS = [
 ] as const;
 
 const SMOKE_TOKEN = "smoke-token-not-a-secret";
+// Jeton admin distinct du jeton public : /api/health/internal refuse le jeton public.
+const SMOKE_ADMIN_TOKEN = "smoke-admin-token-not-a-secret";
 
 type SmokeReport = {
   ok: boolean;
@@ -210,7 +212,8 @@ async function callToolModeInternal(
       arguments: { mode: "internal" },
     });
     const text = JSON.stringify(r);
-    const refused = r.isError === true && /HTTP public n'autorise pas le mode internal/.test(text);
+    // Les erreurs publiques sont génériques (code FORBIDDEN, message « Accès refusé. »).
+    const refused = r.isError === true && /\\"code\\":\\"FORBIDDEN\\"/.test(text);
     return { refused, message: refused ? "OK refus internal" : `payload=${text.slice(0, 200)}` };
   } finally {
     await client.close();
@@ -269,6 +272,12 @@ async function checkInternalHealth(
   if (noAuth.status !== 401) {
     return { ok: false, message: `internal sans token attendu 401, reçu ${noAuth.status}` };
   }
+  const publicToken = await fetch(`${baseUrl}/api/health/internal`, {
+    headers: { Authorization: `Bearer ${SMOKE_TOKEN}` },
+  });
+  if (publicToken.status !== 401) {
+    return { ok: false, message: `internal avec le jeton public attendu 401, reçu ${publicToken.status}` };
+  }
   const ok = await fetch(`${baseUrl}/api/health/internal`, {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -292,6 +301,7 @@ async function main(): Promise<void> {
   process.env.REMOTE_PUBLIC_ONLY = "true";
   process.env.REMOTE_ALLOW_INTERNAL_TOOLS = "false";
   process.env.MCP_PUBLIC_READ_TOKEN = SMOKE_TOKEN;
+  process.env.MCP_ADMIN_TOKEN = SMOKE_ADMIN_TOKEN;
   process.env.DEFAULT_MODE = "public";
   process.env.MCP_RATE_LIMIT_ENABLED = process.env.MCP_RATE_LIMIT_ENABLED ?? "false";
 
@@ -351,7 +361,7 @@ async function main(): Promise<void> {
       internalRefusal.message,
     );
 
-    const internalHealth = await checkInternalHealth(baseUrl, SMOKE_TOKEN);
+    const internalHealth = await checkInternalHealth(baseUrl, SMOKE_ADMIN_TOKEN);
     record("/api/health/internal protégé par Bearer", internalHealth.ok, internalHealth.message);
   } finally {
     await close();

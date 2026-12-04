@@ -10,9 +10,7 @@
  *   serverless functions (Vercel) où l'instance n'est pas garantie de
  *   survivre, et c'est cohérent avec un MCP en lecture seule sans état.
  *
- * - Mode **public-only** : par défaut le handler force `publicOnly=true` et
- *   `allowInternalTools=false` (lus depuis `cfg.remote`), refuse explicitement
- *   `mode=internal` côté outils, et n'enregistre pas les outils internal.
+ * - Mode **public-only** imposé par le registre des outils MCP.
  *
  * - **JSON response** activée (`enableJsonResponse: true`) : on évite de
  *   maintenir une connexion SSE longue durée, peu adaptée à un déploiement
@@ -32,17 +30,21 @@
  */
 
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { loadConfig, type AppConfig } from "../config.js";
+import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import { errorMessages, toolErrorCode } from "../utils/errors.js";
+import { BodyTooLargeError, readBoundedText } from "../utils/readBoundedText.js";
+import { loadConfig, PUBLIC_HTTP_POLICY, type AppConfig } from "../config.js";
 import { assertConfigLimits } from "../utils/validation.js";
 import { createAnnecySigMcpServer } from "../server.js";
 import { checkBearer } from "./httpAuth.js";
 import {
   buildRateLimitedResponse,
+  evaluateHeavyToolRateLimit,
   evaluateRateLimit,
   getClientIp,
   getRateLimitStore,
   HEAVY_TOOL_NAMES,
-  redactIp,
+  RateLimitUnavailableError,
 } from "./rateLimit.js";
 import { handleInternalHealth, handlePublicHealth } from "./httpHealth.js";
 import { logger, warnIfPublicTokenMissing } from "./logger.js";
@@ -52,40 +54,7 @@ export interface HttpHandlerOptions {
   config?: AppConfig;
 }
 
-/**
- * Liste des outils enregistrés en remote public par défaut — utilisée par le
- * smoke test pour vérifier la non-régression. Doit rester synchronisée avec
- * la logique de `registerAnnecySigTools` (filtrage `allowInternalTools`).
- */
-export const REMOTE_PUBLIC_TOOLS = [
-  "list_services",
-  "list_layers",
-  "describe_layer",
-  "query_layer",
-  "search_nearby",
-  "count_layer",
-  "detect_data_quality_issues",
-  "inventory_all_layers",
-  "recommend_open_data_candidates",
-  // V1.1 — découverte par intention citoyenne (matching lexical déterministe).
-  "recommend_layers_for_intent",
-  "generate_inventory_report",
-  "generate_open_data_brief",
-  "generate_chatbot_readiness_report",
-  "generate_layer_action_plan",
-  // V1.0 — vue travaux **public-light** (filtrée, jamais brute).
-  "list_public_works",
-  "search_public_works_nearby",
-  // V1.2 — outil haut-niveau citoyen (router vers les outils existants).
-  "citizen_query",
-] as const;
-
-/** Outils explicitement exclus du périmètre public remote. */
-export const REMOTE_INTERNAL_TOOLS_EXCLUDED = [
-  "list_current_works",
-  "list_late_works",
-  "generate_internal_dashboard_brief",
-] as const;
+export { REMOTE_PUBLIC_TOOLS, REMOTE_INTERNAL_TOOLS_EXCLUDED } from "../tools/catalog.js";
 
 function getCfg(options?: HttpHandlerOptions): AppConfig {
   if (options?.config) return options.config;
@@ -132,6 +101,9 @@ function corsHeaders(cfg: AppConfig, requestOrigin: string | null): Record<strin
 function withCorsHeaders(response: Response, cfg: AppConfig, requestOrigin: string | null): Response {
   const headers = new Headers(response.headers);
   for (const [k, v] of Object.entries(corsHeaders(cfg, requestOrigin))) headers.set(k, v);
+  if (headers.has("retry-after") && headers.has("access-control-allow-origin")) {
+    headers.append("access-control-expose-headers", "Retry-After");
+  }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -139,64 +111,93 @@ function withCorsHeaders(response: Response, cfg: AppConfig, requestOrigin: stri
   });
 }
 
-/**
- * Détecte le `tools/call` dans le body JSON-RPC pour appliquer le rate
- * limiting outils lourds. On clone la requête pour ne pas consommer le body.
- */
-async function detectToolCallName(req: Request): Promise<string | undefined> {
-  if (req.method !== "POST") return undefined;
+const MAX_REQUEST_KIB = 256;
+const MAX_REQUEST_BYTES = MAX_REQUEST_KIB * 1024;
+const invalidJsonMessage = "Le corps de la requête contient du JSON invalide. Vérifiez sa syntaxe.";
+
+function rpcError(status: number, code: number, message: string, headers?: Record<string, string>): Response {
+  return Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status, headers });
+}
+
+const rpcMessages: Partial<Record<number, string>> = {
+  [-32700]: invalidJsonMessage,
+  [-32600]: "La requête MCP est invalide. Vérifiez le format JSON-RPC de votre client.",
+  [-32601]: "Méthode MCP inconnue. Vérifiez le nom de la méthode.",
+  [-32602]: "Paramètres invalides. Vérifiez les champs requis et leurs types.",
+  [-32603]: "Erreur interne du serveur MCP. Réessayez dans quelques instants.",
+};
+
+function publicRpcMessage(message: JSONRPCMessage): JSONRPCMessage {
+  if ("error" in message) {
+    const { code } = message.error;
+    return { ...message, error: { code, message: rpcMessages[code] ?? "Requête MCP refusée." } };
+  }
+  if ("result" in message && message.result.isError === true) {
+    const code = toolErrorCode(message.result);
+    const text = JSON.stringify({ error: { code, message: errorMessages[code] } });
+    return { ...message, result: { isError: true, content: [{ type: "text", text }] } };
+  }
+  return message;
+}
+
+function hasJsonRpcHeaders(req: Request): boolean {
+  const mediaType = req.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  const accept = req.headers.get("accept");
+  return req.method === "POST" && mediaType === "application/json" &&
+    !!accept?.includes("application/json") && accept.includes("text/event-stream");
+}
+
+async function readJsonBody(req: Request, signal: AbortSignal): Promise<{ body: unknown } | { error: Response }> {
   try {
-    const cloned = req.clone();
-    const text = await cloned.text();
-    if (!text) return undefined;
-    const parsed = JSON.parse(text) as
-      | { method?: string; params?: { name?: string } }
-      | Array<{ method?: string; params?: { name?: string } }>;
-    if (Array.isArray(parsed)) {
-      for (const item of parsed) {
-        if (item?.method === "tools/call" && typeof item.params?.name === "string") {
-          return item.params.name;
-        }
-      }
-      return undefined;
-    }
-    if (parsed?.method === "tools/call" && typeof parsed.params?.name === "string") {
-      return parsed.params.name;
-    }
-    return undefined;
-  } catch {
-    return undefined;
+    const { text } = await readBoundedText(req, MAX_REQUEST_BYTES, signal);
+    return { body: JSON.parse(text) as unknown };
+  } catch (error) {
+    signal.throwIfAborted();
+    return { error: error instanceof BodyTooLargeError
+      ? rpcError(413, -32000, `La requête dépasse ${MAX_REQUEST_KIB} Kio. Réduisez sa taille ou envoyez plusieurs requêtes.`)
+      : rpcError(400, -32700, invalidJsonMessage) };
   }
 }
 
-/**
- * Wraps a promise with a hard timeout that resolves to a JSON-RPC `-32030`
- * response. We do not abort the underlying transport (the SDK handles its
- * own request lifecycle) — we simply stop waiting for it and return.
- */
-async function withRequestTimeout(
-  promise: Promise<Response>,
-  timeoutMs: number,
-): Promise<Response> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<Response>(resolveP => {
-    timer = setTimeout(() => {
-      resolveP(
-        new Response(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            error: { code: -32030, message: "Request timeout" },
-            id: null,
-          }),
-          { status: 504, headers: { "content-type": "application/json" } },
-        ),
-      );
-    }, timeoutMs);
+function heavyToolCalls(body: unknown): string[] {
+  const messages = (Array.isArray(body) ? body : [body]) as
+    Array<{ method?: string; params?: { name?: unknown } } | null>;
+  return messages.flatMap(message => {
+    const name = message?.params?.name;
+    return message?.method === "tools/call" && typeof name === "string" && HEAVY_TOOL_NAMES.has(name) ? [name] : [];
   });
+}
+
+async function withRequestBudget(
+  req: Request,
+  initialMs: number,
+  run: (signal: AbortSignal, setBudget: (ms: number) => void) => Promise<Response>,
+): Promise<Response> {
+  const controller = new AbortController();
+  const signal = AbortSignal.any([req.signal, controller.signal]);
+  const start = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const setBudget = (ms: number) => {
+    clearTimeout(timer);
+    const remaining = ms - (performance.now() - start);
+    if (remaining <= 0) controller.abort();
+    else timer = setTimeout(() => controller.abort(), remaining);
+  };
+  const error = () => req.signal.aborted
+    ? rpcError(408, -32030, "La requête a été annulée.")
+    : rpcError(504, -32030, "Le serveur n’a pas répondu à temps. Réduisez le volume de la requête si possible, puis réessayez.");
+  if (signal.aborted) return error();
+  let onAbort!: () => void;
+  const aborted = new Promise<Response>(resolve => {
+    onAbort = () => resolve(error());
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  setBudget(initialMs);
   try {
-    return await Promise.race([promise, timeoutPromise]);
+    return await Promise.race([aborted, run(signal, setBudget)]);
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -223,96 +224,89 @@ export async function handleHttpMcpRequest(
     bootWarningEmitted = true;
     warnIfPublicTokenMissing({
       bearerRequired: cfg.remote.publicReadToken !== undefined,
-      publicOnly: cfg.remote.publicOnly,
+      publicOnly: PUBLIC_HTTP_POLICY.publicOnly,
     });
   }
 
-  // 2. Rate limiting (avant l'auth, pour limiter le brute-force).
-  if (cfg.remote.rateLimitEnabled) {
-    const ip = getClientIp(req);
-    const toolName = await detectToolCallName(req);
-    const { store } = getRateLimitStore();
-    const decision = await evaluateRateLimit(
-      store,
-      {
-        enabled: true,
-        ipPerMinute: cfg.remote.rateLimitIpPerMinute,
-        globalPerMinute: cfg.remote.rateLimitGlobalPerMinute,
-        heavyToolPerHour: cfg.remote.rateLimitHeavyToolPerHour,
-      },
-      { ip, toolName },
-    );
-    if (!decision.ok && decision.retryAfterSeconds !== undefined) {
-      logger.warn("rate_limit.blocked", {
-        ip: redactIp(ip),
-        reason: decision.reason,
-        tool: toolName,
-        retryAfterSeconds: decision.retryAfterSeconds,
-      });
-      return withCorsHeaders(buildRateLimitedResponse(decision.retryAfterSeconds), cfg, requestOrigin);
-    }
-  }
-
-  // 3. Auth Bearer optionnelle (verrouillée si MCP_PUBLIC_READ_TOKEN défini).
-  const auth = checkBearer(req, { expectedToken: cfg.remote.publicReadToken });
-  if (!auth.ok && auth.response) {
-    logger.info("auth.rejected", { reason: auth.reason });
-    return withCorsHeaders(auth.response, cfg, requestOrigin);
-  }
-
-  // 4. Création éphémère du serveur MCP en mode stateless avec verrou
-  //    public-only + outils internal masqués selon la config.
-  const server = createAnnecySigMcpServer(cfg, {
-    transport: "http",
-    publicOnly: cfg.remote.publicOnly,
-    allowInternalTools: cfg.remote.allowInternalTools,
-    defaultMode: "public",
-  });
-
-  const transport = new WebStandardStreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-    enableJsonResponse: true,
-  });
-
-  transport.onerror = err => {
-    logger.error("transport.error", { message: err.message });
-  };
-
-  // 5. Détecte si l'appel cible un outil lourd pour appliquer le budget dédié.
-  const toolName = await detectToolCallName(req);
-  const isHeavy = toolName !== undefined && HEAVY_TOOL_NAMES.has(toolName);
-  const timeoutMs = isHeavy
-    ? Math.min(cfg.remote.heavyToolTimeoutMs, cfg.remote.requestTimeoutMs)
-    : cfg.remote.requestTimeoutMs;
-
-  const handlePromise = (async (): Promise<Response> => {
+  const response = await withRequestBudget(req, cfg.remote.requestTimeoutMs, async (signal, setBudget) => {
     try {
-      await server.connect(transport);
-      const response = await transport.handleRequest(req);
-      return response;
-    } catch (err) {
-      logger.error("mcp.handler_error", {
-        message: err instanceof Error ? err.message : String(err),
-        tool: toolName,
-      });
-      return new Response(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          error: { code: -32603, message: "Erreur interne du serveur MCP HTTP." },
-          id: null,
-        }),
-        { status: 500, headers: { "content-type": "application/json" } },
-      );
-    } finally {
-      try {
-        await server.close();
-      } catch {
-        // best-effort
+      signal.throwIfAborted();
+      const ip = getClientIp(req);
+      const store = cfg.remote.rateLimitEnabled
+        ? getRateLimitStore({ requireShared: cfg.remote.rateLimitRequireShared }).store
+        : undefined;
+      // Les quotas IP et global protègent aussi les requêtes sans authentification.
+      if (store) {
+        const decision = await evaluateRateLimit(store, {
+          enabled: true,
+          ipPerMinute: cfg.remote.rateLimitIpPerMinute,
+          globalPerMinute: cfg.remote.rateLimitGlobalPerMinute,
+          heavyToolPerHour: cfg.remote.rateLimitHeavyToolPerHour,
+        }, { ip, signal });
+        if (!decision.ok && decision.retryAfterSeconds !== undefined) {
+          logger.warn("rate_limit.blocked", { reason: decision.reason });
+          return buildRateLimitedResponse(decision.retryAfterSeconds);
+        }
       }
-    }
-  })();
+      signal.throwIfAborted();
 
-  const response = await withRequestTimeout(handlePromise, timeoutMs);
+      const auth = checkBearer(req, { expectedToken: cfg.remote.publicReadToken });
+      if (!auth.ok && auth.response) {
+        logger.info("auth.rejected", { reason: auth.reason });
+        return auth.response;
+      }
+
+      let parsedBody: unknown;
+      if (hasJsonRpcHeaders(req)) {
+        const parsed = await readJsonBody(req, signal);
+        if ("error" in parsed) return parsed.error;
+        parsedBody = parsed.body;
+      }
+      const heavyCalls = heavyToolCalls(parsedBody);
+      if (heavyCalls.length) setBudget(Math.min(cfg.remote.heavyToolTimeoutMs, cfg.remote.requestTimeoutMs));
+      if (store) {
+        for (const name of heavyCalls) {
+          const decision = await evaluateHeavyToolRateLimit(store, cfg.remote.rateLimitHeavyToolPerHour, { ip, toolName: name, signal });
+          if (!decision.ok && decision.retryAfterSeconds !== undefined) {
+            logger.warn("rate_limit.blocked", { reason: decision.reason, tool: name });
+            return buildRateLimitedResponse(decision.retryAfterSeconds);
+          }
+        }
+      }
+      signal.throwIfAborted();
+
+      const server = createAnnecySigMcpServer({ ...cfg, requestSignal: signal }, { transport: "http" });
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+        maxRequestBodySize: MAX_REQUEST_BYTES,
+      });
+      transport.onerror = () => logger.error("transport.error");
+      const send = transport.send.bind(transport);
+      transport.send = (message, options) => send(publicRpcMessage(message), options);
+      try {
+        await server.connect(transport);
+        signal.throwIfAborted();
+        const response = await transport.handleRequest(req, { parsedBody });
+        if (!response.ok && response.headers.get("content-type")?.includes("application/json")) {
+          return Response.json(publicRpcMessage(await response.json() as JSONRPCMessage), response);
+        }
+        return response;
+      } finally {
+        await server.close().catch(() => {});
+      }
+    } catch (error) {
+      if (error instanceof RateLimitUnavailableError) {
+        const headers = error.retryAfterSeconds === undefined ? undefined : { "retry-after": String(error.retryAfterSeconds) };
+        const message = headers
+          ? "Le service de quota est temporairement indisponible. Réessayez dans quelques instants."
+          : "Le service de quota est indisponible. Contactez l’assistance si le problème persiste.";
+        return rpcError(503, -32031, message, headers);
+      }
+      if (!signal.aborted) logger.error("mcp.handler_error");
+      return rpcError(500, -32603, "Erreur interne du serveur MCP HTTP.");
+    }
+  });
   return withCorsHeaders(response, cfg, requestOrigin);
 }
 
@@ -354,7 +348,7 @@ export function handleHttpHealthRequest(
 
 /**
  * Handler `/api/health/internal` — diagnostic détaillé, **protégé par Bearer**
- * (`MCP_ADMIN_TOKEN`, fallback `MCP_PUBLIC_READ_TOKEN`).
+ * (`MCP_ADMIN_TOKEN` dédié).
  */
 export async function handleHttpInternalHealthRequest(
   req: Request,

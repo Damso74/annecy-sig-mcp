@@ -1,9 +1,93 @@
 import { z } from "zod/v3";
 import { AppError } from "./errors.js";
 import type { AppConfig } from "../config.js";
+import type { EsriLayerMetadata } from "../arcgis/types.js";
 import { getLayerEntry, isServiceKeyAllowed, listLayerEntriesForService } from "../registry.js";
 
 export const modeSchema = z.enum(["public", "internal"]);
+
+const comparison = { eq: "=", ne: "<>", lt: "<", lte: "<=", gt: ">", gte: ">=" } as const;
+const fieldNamePattern = /^[a-z_]\w*$/i;
+export const layerFiltersSchema = z.array(z.object({
+  field: z.string().regex(fieldNamePattern).max(64),
+  op: z.enum(["eq", "ne", "lt", "lte", "gt", "gte"]),
+  value: z.union([z.number().finite(), z.string().max(80).regex(/^[^\\\x00-\x1f\x7f]*$/u)]),
+}).strict()).max(5);
+
+export type LayerWhereInput = { where?: string; filters?: z.infer<typeof layerFiltersSchema> };
+type PreparedLayerWhere = string | NonNullable<LayerWhereInput["filters"]>;
+
+export function prepareLayerWhere(input: LayerWhereInput, publicFields: readonly string[]): PreparedLayerWhere {
+  if (!input.filters?.length) {
+    const where = (input.filters ? "1=1" : input.where ?? "1=1").trim();
+    assertSafeWhere(where);
+    return where;
+  }
+  return input.filters.map(filter => {
+    const canonical = publicFields.find(name => name.toLowerCase() === filter.field.toLowerCase());
+    if (!canonical || !fieldNamePattern.test(canonical)) {
+      throw new AppError("VALIDATION_ERROR", "Champ de filtre absent des champs publics de la couche.");
+    }
+    return { ...filter, field: canonical };
+  });
+}
+
+function valueMatchesNumberField(type: string | undefined, value: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  switch (type) {
+    case "esriFieldTypeDouble": return true;
+    case "esriFieldTypeSingle": return Number.isFinite(Math.fround(value));
+    case "esriFieldTypeSmallInteger": return Number.isInteger(value) && value >= -32_768 && value <= 32_767;
+    case "esriFieldTypeInteger": return Number.isInteger(value) && value >= -2_147_483_648 && value <= 2_147_483_647;
+    case "esriFieldTypeBigInteger": return Number.isSafeInteger(value);
+    case "esriFieldTypeOID": return Number.isSafeInteger(value) && value >= 0;
+    default: return false;
+  }
+}
+
+const calendarDate = /^\d{4}-\d{2}-\d{2}$/;
+const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
+const offsetTimestamp = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(\.\d{1,3})?(Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/;
+
+function isCalendarDate(value: string): boolean {
+  return calendarDate.test(value) && !value.startsWith("0000") &&
+    new Date(`${value}T00:00:00Z`).toJSON()?.slice(0, 10) === value;
+}
+
+function filterLiteral(type: string | undefined, value: string | number, metadata: EsriLayerMetadata): string | undefined {
+  if (typeof value === "number") return valueMatchesNumberField(type, value) ? String(value) : undefined;
+  if (type === "esriFieldTypeString") return `'${value.replace(/'/g, "''")}'`;
+  if (type === "esriFieldTypeDateOnly" && isCalendarDate(value)) return `date '${value}'`;
+  if (type === "esriFieldTypeTimeOnly" && clockTime.test(value)) return `time '${value}'`;
+  if (type !== "esriFieldTypeDate" && type !== "esriFieldTypeTimestampOffset") return undefined;
+
+  const [, date, time, fraction, offset] = offsetTimestamp.exec(value) ?? [];
+  if (!date || !time || !isCalendarDate(date) || !clockTime.test(time)) return undefined;
+  if (type === "esriFieldTypeTimestampOffset") {
+    return `timestamp '${date} ${time}${fraction ?? ""} ${offset === "Z" ? "+00:00" : offset}'`;
+  }
+  // ArcGIS interprète les dates historiques dans le fuseau défini par la couche.
+  const reference = metadata.dateFieldsTimeReference;
+  if (offset !== "Z" || fraction || metadata.datesInUnknownTimeZone) return undefined;
+  if (reference != null && (typeof reference.timeZone !== "string" || reference.timeZone.toUpperCase() !== "UTC")) {
+    return undefined;
+  }
+  return `timestamp '${date} ${time}'`;
+}
+
+export function resolveLayerWhere(prepared: PreparedLayerWhere, metadata: EsriLayerMetadata): string {
+  if (typeof prepared === "string") return prepared;
+  const fields = Array.isArray(metadata?.fields) ? metadata.fields : [];
+  return prepared.map(({ field, op, value }) => {
+    const actual = fields.find(candidate => typeof candidate?.name === "string" &&
+      candidate.name.toLowerCase() === field.toLowerCase());
+    const literal = actual && filterLiteral(actual.type, value, metadata);
+    if (!actual || !fieldNamePattern.test(actual.name) || literal === undefined) {
+      throw new AppError("VALIDATION_ERROR", "Valeur incompatible avec le type ArcGIS du champ de filtre.");
+    }
+    return `${actual.name} ${comparison[op]} ${literal}`;
+  }).join(" AND ");
+}
 
 const DANGEROUS_WHERE = /(;|\bDROP\b|\bDELETE\b|\bUPDATE\b|\bINSERT\b|\bALTER\b|\btoken\b|\bpassword\b)/i;
 

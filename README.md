@@ -49,9 +49,12 @@ C'est par ici, pas besoin de cloner le dépôt :
                                             └────────────────────┘
 ```
 
-- **Transport HTTP** (`api/mcp.ts`, `api/health.ts`) : runtime Vercel, public-only, Bearer obligatoire.
+- **Transport HTTP** (`api/`, `src/runtime/`) — routes publiques, diagnostic admin, CORS et quotas.
 - **Transport stdio** (`src/index.ts`) : usage local DSI avec mode `internal` activable.
-- **Cœur partagé** (`src/server.ts`, `src/tools/*`, `src/registry.ts`) : 100 % du code métier.
+- **Outils MCP** (`src/server.ts`, `src/tools/`) — schémas d’entrée et fonctions métier. `src/tools/catalog.ts` porte leur visibilité, leur coût et leur traçage.
+- **Catalogue** (`src/registry.ts`, `src/registry.fields.generated.ts`) — couches, visibilité et champs autorisés.
+- **Accès ArcGIS** (`src/arcgis/`) — URLs, requêtes GET, cache et normalisation des réponses.
+- **Inventaires et contrats** (`src/inventory/`, `src/contracts/`, `schemas/`) — échantillonnage, diagnostics et schémas JSON.
 
 Le registre (`src/registry.ts`) est **autoritaire** sur ce qui est exposé. Il
 est tenu à jour par le script `scripts/sync-registry-from-arcgis.ts`
@@ -64,17 +67,21 @@ en CI (cron `check:registry`).
 git clone https://github.com/Damso74/annecy-sig-mcp.git
 cd annecy-sig-mcp
 npm ci
-cp .env.example .env   # ajuster ANNECY_SIG_BASE_URL et DEFAULT_MODE si besoin
 npm run build
+npm test
 ```
 
-Pré-requis : **Node.js ≥ 20**.
+Utilisez **Node.js 24 LTS** pour le lancement et les tests. `npm start`
+démarre le serveur en stdio et attend des messages MCP sur l’entrée standard.
+Pour un client MCP, configurez `node` avec le chemin absolu de `dist/index.js`.
 
 ## 3. Configuration MCP (stdio local)
 
 Voir le modèle prêt à coller : [`examples/cursor-mcp-config.json`](examples/cursor-mcp-config.json) (Windows + macOS/Linux).
 
-Variables d'environnement minimales :
+Le mode par défaut est `public`. Pour personnaliser les réglages, configurez
+les variables dans le client MCP. En terminal, `node --env-file .env dist/index.js`
+charge explicitement un fichier `.env` local.
 
 ```env
 ANNECY_SIG_BASE_URL=https://portailsig.annecy.fr/server/rest/services
@@ -116,6 +123,14 @@ activer les tests réseau (désactivés par défaut).
 
 Détail complet, modèle de menace et procédure de divulgation responsable :
 [`SECURITY.md`](SECURITY.md).
+
+### Limites d’exploitation
+
+- Le cache ArcGIS expire automatiquement. Par processus, il conserve jusqu’à
+  128 réponses et 16 Mio de JSON, avec éviction des réponses les moins utilisées récemment.
+  Voir [`httpClient.ts`](src/arcgis/httpClient.ts).
+- Un quota actif en hébergement dépend de la disponibilité de Redis partagé.
+  Un backend indisponible renvoie `503`. Voir [`rateLimit.ts`](src/runtime/rateLimit.ts).
 
 ## 6. Documentation
 
@@ -178,16 +193,14 @@ Variables d'environnement à configurer dans **Project → Settings → Environm
 | Variable | Valeur recommandée | Remarque |
 | --- | --- | --- |
 | `ANNECY_SIG_BASE_URL` | `https://portailsig.annecy.fr/server/rest/services` | Allowlist d'hôte |
-| `DEFAULT_MODE` | `public` | Mode par défaut HTTP |
 | `CONTRACT_POLICY` | `warn` | `strict` casserait les rapports en prod |
-| `REMOTE_PUBLIC_ONLY` | `true` | **Ne jamais désactiver** sur l'URL publique |
-| `REMOTE_ALLOW_INTERNAL_TOOLS` | `false` | Garde les outils travaux internal invisibles |
 | `MCP_PUBLIC_READ_TOKEN` | `openssl rand -hex 32` | Sans valeur → auth désactivée |
-| `MCP_ADMIN_TOKEN` | `openssl rand -hex 32` | Optionnel — protège `/api/health/internal`. Fallback : `MCP_PUBLIC_READ_TOKEN`. |
+| `MCP_ADMIN_TOKEN` | Valeur dédiée | Requis pour accéder à `/api/health/internal`, distinct de l’accès de lecture publique. |
 | `PUBLIC_WORK_ID_SALT` | `openssl rand -hex 32` | **Obligatoire en prod** : sel SHA-256 pour ID opaque |
 | `MAX_RESULT_LIMIT` | `1000` | Plafond résultats |
 | `MAX_SEARCH_RADIUS_METERS` | `5000` | Plafond rayon `search_nearby` |
 | `ARCGIS_TIMEOUT_MS` | `10000` | Timeout ArcGIS |
+| `ARCGIS_MAX_RESPONSE_BYTES` | `8388608` | Plafond du corps ArcGIS lu en flux, configurable jusqu’à 32 Mio |
 | `ARCGIS_CACHE_TTL_MS` | `300000` | Cache GET en mémoire (5 min) |
 | `MCP_REQUEST_TIMEOUT_MS` | `25000` | Timeout global d'une requête `/api/mcp` (V1.2) |
 | `MCP_HEAVY_TOOL_TIMEOUT_MS` | `20000` | Timeout des outils lourds (V1.2) |
@@ -195,9 +208,10 @@ Variables d'environnement à configurer dans **Project → Settings → Environm
 | `MCP_RATE_LIMIT_IP_PER_MINUTE` | `60` | Limite par IP / minute |
 | `MCP_RATE_LIMIT_GLOBAL_PER_MINUTE` | `300` | Limite globale / minute |
 | `MCP_RATE_LIMIT_HEAVY_TOOL_PER_HOUR` | `30` | Limite outils lourds / IP / heure |
+| `MCP_RATE_LIMIT_REQUIRE_SHARED` | `false` | `true` : refuse `/api/mcp` (`503`) sans Redis partagé au lieu du repli mémoire |
 | `MCP_CORS_ALLOWED_ORIGINS` | `*` | CSV d'origines CORS — voir `.env.example` |
-| `UPSTASH_REDIS_REST_URL` | _(optionnel)_ | Active le store Upstash pour le rate limiting (sinon mémoire locale) |
-| `UPSTASH_REDIS_REST_TOKEN` | _(optionnel)_ | Token associé à Upstash REST |
+| `UPSTASH_REDIS_REST_URL` | Recommandée en environnement hébergé (à définir avec le jeton) | URL du quota partagé |
+| `UPSTASH_REDIS_REST_TOKEN` | Recommandé en environnement hébergé (à définir avec l’URL) | Identifiant du quota partagé |
 
 Aucun token portail SIG n'est requis (lecture seule).
 
@@ -206,7 +220,8 @@ seulement `status`, `serverVersion`, `mode`, `publicOnly`, `bearerRequired`.
 
 Healthcheck **internal détaillé** (uptime, stats cache, compteurs outils,
 config opérationnelle) : `GET /api/health/internal`, **protégé par Bearer**
-(`MCP_ADMIN_TOKEN`, fallback `MCP_PUBLIC_READ_TOKEN`).
+admin dédié (`MCP_ADMIN_TOKEN`). Le périmètre HTTP MCP est toujours public.
+L’option `writeOutput` est réservée au transport stdio.
 
 ## 8.1 Données et responsabilité
 
@@ -226,7 +241,10 @@ V1.2 ajoute :
 - **Auth Bearer mono-token** via `MCP_PUBLIC_READ_TOKEN` (rotation centralisée
   côté Vercel — voir `SECURITY.md`).
 - **Rate limiting** simple et configurable (par IP, global, outils lourds).
-  Backend mémoire par défaut, Upstash Redis optionnel.
+  Backend Redis partagé recommandé en hébergement ; sans lui, repli sur un
+  quota mémoire par instance (avertissement `rate_limit.memory_fallback`,
+  `storeType: "memory"` dans la santé interne). `MCP_RATE_LIMIT_REQUIRE_SHARED=true`
+  rend Redis obligatoire.
 - **Logs sanitisés** sur stderr uniquement (token, Authorization, séquences
   ressemblant à des secrets toujours redacted).
 - **Healthcheck public minimal** (pas d'uptime, pas de stats), healthcheck

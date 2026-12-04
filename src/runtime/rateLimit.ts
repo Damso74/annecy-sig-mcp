@@ -15,7 +15,8 @@
  *   2. `UpstashRedisRateLimitStore` — backend Redis Upstash via REST (pas de
  *      driver natif), activé seulement si `UPSTASH_REDIS_REST_URL` *et*
  *      `UPSTASH_REDIS_REST_TOKEN` sont définis. Pas de fallback silencieux :
- *      le store choisi est tracé via `getRateLimitStoreType()`.
+ *      le store choisi est tracé via `getRateLimitStoreType()`, et le repli
+ *      mémoire en hébergé émet `rate_limit.memory_fallback` à l'initialisation.
  *
  * Les compteurs identifient l'IP par `x-forwarded-for` (premier saut) puis
  * `x-real-ip`, fallback `unknown`. L'IP n'est **jamais** renvoyée au client
@@ -23,6 +24,10 @@
  */
 
 import { createHash } from "node:crypto";
+import { isHostedRuntime } from "../config.js";
+import { readBoundedText } from "../utils/readBoundedText.js";
+import { logger } from "./logger.js";
+import { HEAVY_TOOL_NAMES } from "../tools/catalog.js";
 
 export interface RateLimitState {
   count: number;
@@ -31,11 +36,17 @@ export interface RateLimitState {
 }
 
 export interface RateLimitStore {
-  increment(key: string, windowMs: number): Promise<RateLimitState>;
+  increment(key: string, windowMs: number, signal?: AbortSignal): Promise<RateLimitState>;
   reset?(key?: string): Promise<void>;
 }
 
-export type RateLimitStoreType = "memory" | "upstash" | "disabled";
+export type RateLimitStoreType = "memory" | "upstash" | "disabled" | "unavailable";
+
+export class RateLimitUnavailableError extends Error {
+  constructor(readonly retryAfterSeconds?: number) {
+    super("Service de quota indisponible.");
+  }
+}
 
 /** Implémentation locale : Map → { count, resetAt }. */
 export class InMemoryRateLimitStore implements RateLimitStore {
@@ -68,56 +79,73 @@ export class InMemoryRateLimitStore implements RateLimitStore {
   }
 }
 
-/**
- * Backend Upstash Redis via REST. On n'utilise jamais d'ARCGIS — les variables
- * Upstash sont totalement séparées et optionnelles.
- *
- * Aucune valeur de secret n'est journalisée. En cas d'erreur réseau Upstash,
- * la requête laisse passer (fail-open) avec une trace stderr — un rate limit
- * cassé ne doit jamais bloquer le service.
- */
+const INCREMENT_WITH_EXPIRY = `
+local count = redis.call("INCR", KEYS[1])
+local ttl = redis.call("PTTL", KEYS[1])
+if ttl < 0 then
+  redis.call("PEXPIRE", KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {count, ttl}
+`;
+
+const MAX_REDIS_RESPONSE_BYTES = 4_096;
+const REDIS_TIMEOUT_MS = 1_000;
+const REDIS_COOLDOWN_MS = 2_000;
+
+/** Backend Redis REST. Une panne empêche l’admission de la requête MCP. */
 export class UpstashRedisRateLimitStore implements RateLimitStore {
+  private blockedUntil = 0;
+  private probing = false;
+
   constructor(
     private readonly url: string,
     private readonly token: string,
   ) {}
 
-  async increment(key: string, windowMs: number): Promise<RateLimitState> {
+  async increment(key: string, windowMs: number, signal?: AbortSignal): Promise<RateLimitState> {
+    signal?.throwIfAborted();
+    const remaining = this.blockedUntil - performance.now();
+    if (remaining > 0 || this.probing) {
+      throw new RateLimitUnavailableError(Math.max(1, Math.ceil(remaining / 1_000)));
+    }
+    const isProbe = this.blockedUntil !== 0;
+    if (isProbe) this.probing = true;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REDIS_TIMEOUT_MS);
+    const requestSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
     try {
-      const incrementUrl = `${this.url}/incr/${encodeURIComponent(key)}`;
-      const incrRes = await fetch(incrementUrl, {
+      const response = await fetch(this.url, {
         method: "POST",
-        headers: { Authorization: `Bearer ${this.token}` },
+        headers: { Authorization: `Bearer ${this.token}`, "content-type": "application/json" },
+        body: JSON.stringify(["EVAL", INCREMENT_WITH_EXPIRY, 1, key, windowMs]),
+        redirect: "error",
+        signal: requestSignal,
       });
-      if (!incrRes.ok) throw new Error(`upstash incr ${incrRes.status}`);
-      const incrJson = (await incrRes.json()) as { result?: number };
-      const count = typeof incrJson.result === "number" ? incrJson.result : 1;
-      if (count === 1) {
-        const ttlSec = Math.max(1, Math.ceil(windowMs / 1000));
-        await fetch(`${this.url}/expire/${encodeURIComponent(key)}/${ttlSec}`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${this.token}` },
-        });
-        return { count, resetAt: Date.now() + windowMs };
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error("Échec de la commande de quota Redis");
       }
-      const pttlRes = await fetch(`${this.url}/pttl/${encodeURIComponent(key)}`, {
-        headers: { Authorization: `Bearer ${this.token}` },
-      });
-      const pttlJson = (await pttlRes.json()) as { result?: number };
-      const remainingMs = typeof pttlJson.result === "number" && pttlJson.result > 0 ? pttlJson.result : windowMs;
-      return { count, resetAt: Date.now() + remainingMs };
-    } catch (e) {
-      // Fail-open : ne pas bloquer le service si Upstash est en panne.
-      // eslint-disable-next-line no-console
-      console.error(
-        JSON.stringify({
-          ts: new Date().toISOString(),
-          level: "warn",
-          event: "rate_limit.store_error",
-          message: e instanceof Error ? e.message : String(e),
-        }),
-      );
-      return { count: 1, resetAt: Date.now() + windowMs };
+      const { text } = await readBoundedText(response, MAX_REDIS_RESPONSE_BYTES, requestSignal);
+      const payload = JSON.parse(text) as { result?: unknown; error?: unknown } | null;
+      const result = payload?.result;
+      if (payload?.error !== undefined || !Array.isArray(result) || result.length !== 2 ||
+          !Number.isSafeInteger(result[0]) || result[0] < 1 ||
+          !Number.isSafeInteger(result[1]) || result[1] < 0) {
+        throw new Error("Réponse de quota Redis invalide");
+      }
+      requestSignal.throwIfAborted();
+      if (isProbe) this.blockedUntil = 0;
+      return { count: result[0], resetAt: Date.now() + result[1] };
+    } catch {
+      signal?.throwIfAborted();
+      this.blockedUntil = performance.now() + REDIS_COOLDOWN_MS;
+      logger.warn("rate_limit.store_error");
+      throw new RateLimitUnavailableError(REDIS_COOLDOWN_MS / 1_000);
+    } finally {
+      clearTimeout(timer);
+      if (isProbe) this.probing = false;
     }
   }
 }
@@ -131,18 +159,31 @@ let activeStoreType: RateLimitStoreType = "disabled";
  *
  * Choix :
  * - Upstash si `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` définis.
- * - Sinon mémoire.
+ * - Indisponible (503) si une seule des deux variables est définie, ou si
+ *   `requireShared` (`MCP_RATE_LIMIT_REQUIRE_SHARED=true`) est actif sans Redis.
+ * - Mémoire sinon ; en environnement hébergé, le quota n'est alors appliqué
+ *   que par instance et un avertissement est journalisé une fois.
  */
-export function getRateLimitStore(): { store: RateLimitStore; type: RateLimitStoreType } {
-  if (activeStore !== null) return { store: activeStore, type: activeStoreType };
+export function getRateLimitStore(
+  { requireShared = false }: { requireShared?: boolean } = {},
+): { store: RateLimitStore; type: RateLimitStoreType } {
+  if (activeStore !== null && !(requireShared && activeStoreType === "memory")) {
+    return { store: activeStore, type: activeStoreType };
+  }
   const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
   const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
   if (url && token) {
     activeStore = new UpstashRedisRateLimitStore(url, token);
     activeStoreType = "upstash";
+  } else if (requireShared || url || token) {
+    activeStore = null;
+    activeStoreType = "unavailable";
+    logger.warn("rate_limit.store_error", { reason: url || token ? "invalid" : "missing" });
+    throw new RateLimitUnavailableError();
   } else {
     activeStore = new InMemoryRateLimitStore();
     activeStoreType = "memory";
+    if (isHostedRuntime()) logger.warn("rate_limit.memory_fallback", { reason: "missing" });
   }
   return { store: activeStore, type: activeStoreType };
 }
@@ -161,18 +202,7 @@ export function getRateLimitStoreType(): RateLimitStoreType {
   return activeStoreType;
 }
 
-/**
- * Outils MCP considérés comme « lourds » : leur exécution coûte plusieurs
- * appels ArcGIS et un rendu Markdown ou JSON volumineux.
- */
-export const HEAVY_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "inventory_all_layers",
-  "recommend_open_data_candidates",
-  "generate_inventory_report",
-  "generate_open_data_brief",
-  "generate_chatbot_readiness_report",
-  "generate_layer_action_plan",
-]);
+export { HEAVY_TOOL_NAMES } from "../tools/catalog.js";
 
 export interface RateLimitDecision {
   ok: boolean;
@@ -192,6 +222,7 @@ export interface RateLimitConfig {
 export interface RateLimitInputs {
   ip: string;
   toolName?: string;
+  signal?: AbortSignal;
 }
 
 /**
@@ -207,11 +238,10 @@ export async function evaluateRateLimit(
   if (!cfg.enabled) return { ok: true };
 
   const minuteMs = 60_000;
-  const hourMs = 60 * 60_000;
   const ipKey = `mcp:ip:${inputs.ip}`;
   const globalKey = "mcp:global";
 
-  const ipState = await store.increment(ipKey, minuteMs);
+  const ipState = await store.increment(ipKey, minuteMs, inputs.signal);
   if (ipState.count > cfg.ipPerMinute) {
     return {
       ok: false,
@@ -220,7 +250,7 @@ export async function evaluateRateLimit(
     };
   }
 
-  const globalState = await store.increment(globalKey, minuteMs);
+  const globalState = await store.increment(globalKey, minuteMs, inputs.signal);
   if (globalState.count > cfg.globalPerMinute) {
     return {
       ok: false,
@@ -229,19 +259,21 @@ export async function evaluateRateLimit(
     };
   }
 
-  if (inputs.toolName && HEAVY_TOOL_NAMES.has(inputs.toolName)) {
-    const heavyKey = `mcp:heavy:${inputs.ip}:${inputs.toolName}`;
-    const heavyState = await store.increment(heavyKey, hourMs);
-    if (heavyState.count > cfg.heavyToolPerHour) {
-      return {
-        ok: false,
-        retryAfterSeconds: Math.max(1, Math.ceil((heavyState.resetAt - Date.now()) / 1000)),
-        reason: "heavy-tool-per-hour",
-      };
-    }
-  }
+  return evaluateHeavyToolRateLimit(store, cfg.heavyToolPerHour, inputs);
+}
 
-  return { ok: true };
+export async function evaluateHeavyToolRateLimit(
+  store: RateLimitStore, perHour: number, { ip, toolName, signal }: RateLimitInputs,
+): Promise<RateLimitDecision> {
+  if (!toolName || !HEAVY_TOOL_NAMES.has(toolName)) return { ok: true };
+  signal?.throwIfAborted();
+  const state = await store.increment(`mcp:heavy:${ip}:${toolName}`, 60 * 60_000, signal);
+  if (state.count <= perHour) return { ok: true };
+  return {
+    ok: false,
+    retryAfterSeconds: Math.max(1, Math.ceil((state.resetAt - Date.now()) / 1000)),
+    reason: "heavy-tool-per-hour",
+  };
 }
 
 /**
@@ -266,12 +298,13 @@ export function getClientIp(req: Request): string {
  * volontairement l'IP brute du payload.
  */
 export function buildRateLimitedResponse(retryAfterSeconds: number): Response {
+  const wait = `${retryAfterSeconds} seconde${retryAfterSeconds === 1 ? "" : "s"}`;
   return new Response(
     JSON.stringify({
       jsonrpc: "2.0",
       error: {
         code: -32029,
-        message: "Rate limit exceeded",
+        message: `Limite de requêtes atteinte. Réessayez dans ${wait}.`,
         data: { retryAfterSeconds },
       },
       id: null,

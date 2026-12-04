@@ -207,6 +207,33 @@ describe("recommendOpenData — assessOpenDataCandidate (V0.5)", () => {
     expect(a.publicationReadiness).toBe("publishable_now");
   });
 
+  it.each([
+    ["visibilité interne", { visibility: "internal" }, "red", "do_not_publish"],
+    ["risque élevé", { riskLevel: "red" }, "red", "requires_legal_review"],
+    ["pièce jointe déclarée", { fields: { publicFields: [], internalFields: ["url_pj"] } }, "red", "requires_legal_review"],
+    ["investigation technique", { usageStatus: "to_investigate_technically" }, "orange", "requires_business_validation"],
+    ["usage non fiable", { usageStatus: "not_usable" }, "orange", "do_not_publish"],
+    ["géométrie requise absente", { geometryStatus: "missing", semanticMappings: { geometryRequired: true } }, "orange", "publishable_after_light_cleanup"],
+    ["libellé absent", { semanticCoverage: { totalFeatures: 8, coverageByMapping: {}, warnings: [] } }, "orange", "publishable_after_light_cleanup"],
+    ["mapping absent", { semanticValidation: { validMappings: {}, invalidMappings: [], missingEssentialMappings: ["labelField"], warnings: [] } }, "orange", "requires_business_validation"],
+  ] satisfies Array<[string, Partial<InventoryLayerRow>, string, string]>)("traduit le blocage %s en décision de publication", (_label, over, tier, publicationReadiness) => {
+    const assessment = assessOpenDataCandidate(mockRow(over));
+    expect(assessment).toMatchObject({ tier, publicationReadiness });
+    expect(assessment.blockingIssues).not.toHaveLength(0);
+  });
+
+  it("conserve la revue juridique même si un inventaire classe les travaux comme publics", () => {
+    const a = assessOpenDataCandidate(mockRow({ serviceKey: "travaux", layerId: 3 }));
+    expect(a).toMatchObject({ tier: "orange", publicationReadiness: "requires_legal_review" });
+  });
+
+  it("accepte un score fiable en l’absence de profil sémantique obligatoire", () => {
+    const a = assessOpenDataCandidate(mockRow({
+      semanticMappings: undefined, semanticCoverage: { totalFeatures: 8, coverageByMapping: {}, warnings: [] },
+    }));
+    expect(a).toMatchObject({ tier: "green", publicationReadiness: "publishable_now" });
+  });
+
   it("classe ORANGE si mapping essentiel absent mais couche publique", () => {
     const entry = getLayerEntry("equipements", 0)!;
     const badValidation = validateSemanticMappings({

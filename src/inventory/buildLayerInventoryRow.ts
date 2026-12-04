@@ -2,11 +2,7 @@ import type { AppConfig } from "../config.js";
 import type { LayerRegistryEntry, VisibilityMode } from "../registry.js";
 import { countLayerRequest } from "../arcgis/client.js";
 import type { createLayerMetadataRunCache } from "../arcgis/metadataCache.js";
-import {
-  assertSafeWhere,
-  getEffectiveFields,
-  validateServiceLayer,
-} from "../utils/validation.js";
+import { getEffectiveFields, validateServiceLayer } from "../utils/validation.js";
 import { computePreliminaryQualityScore } from "../utils/inventoryScore.js";
 import { isAppError } from "../utils/errors.js";
 import { validateRegistryFieldsAgainstArcGIS } from "../utils/arcgisFieldValidation.js";
@@ -39,6 +35,7 @@ export type InventoryRowBuildContext = {
   mode: VisibilityMode;
   fast: boolean;
   effectiveSampleLimit: number;
+  overlapLayerQueries: boolean;
   samplingMode: "fast" | "standard";
   metaCache: ReturnType<typeof createLayerMetadataRunCache>;
 };
@@ -155,7 +152,7 @@ export async function buildInventoryLayerRow(
   entry: LayerRegistryEntry,
   ctx: InventoryRowBuildContext,
 ): Promise<InventoryLayerRow> {
-  const { cfg, mode, fast, effectiveSampleLimit, samplingMode, metaCache } = ctx;
+  const { cfg, mode, fast, effectiveSampleLimit, overlapLayerQueries, samplingMode, metaCache } = ctx;
   try {
     validateServiceLayer(entry.serviceKey, entry.layerId, mode);
     const warnings: string[] = [];
@@ -200,12 +197,7 @@ export async function buildInventoryLayerRow(
       );
     }
 
-    let count: number | null = null;
-    try {
-      assertSafeWhere("1=1");
-      count = await countLayerRequest(cfg, entry.servicePath, entry.layerId, "1=1");
-    } catch (e) {
-      count = null;
+    const countPromise = countLayerRequest(cfg, entry.servicePath, entry.layerId, "1=1").catch(e => {
       const msg = isAppError(e) ? e.message : String(e);
       pushInventoryWarning(
         warnings,
@@ -215,9 +207,13 @@ export async function buildInventoryLayerRow(
           layerId: entry.layerId,
         }),
       );
-    }
-
-    const sample = await fetchInventorySampleWithFallbacks(cfg, entry, effectiveSampleLimit, fieldValidation);
+      return null;
+    });
+    if (!overlapLayerQueries) await countPromise;
+    const [count, sample] = await Promise.all([
+      countPromise,
+      fetchInventorySampleWithFallbacks(cfg, entry, effectiveSampleLimit, fieldValidation),
+    ]);
 
     let cleanedRows: Record<string, unknown>[] = [];
     let sampleReturned = 0;

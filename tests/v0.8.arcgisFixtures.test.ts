@@ -141,7 +141,7 @@ describe("V0.8 — client ArcGIS injectable / parsing", () => {
         },
         cfg,
       ),
-    ).rejects.toThrow(/Failed to execute query/i);
+    ).rejects.toMatchObject({ code: "ARCGIS_ERROR", message: "Erreur signalée par ArcGIS." });
   });
 
   it("expose exceededTransferLimit en mode Esri JSON", async () => {

@@ -56,7 +56,7 @@ describe("V1.2 — timeout global /api/mcp", () => {
     if (res.status === 504) {
       const body = (await res.json()) as { error?: { code?: number; message?: string } };
       expect(body.error?.code).toBe(-32030);
-      expect(body.error?.message).toBe("Request timeout");
+      expect(body.error?.message).toContain("Le serveur n’a pas répondu à temps.");
     } else {
       // Sur des machines rapides, le SDK peut renvoyer avant l'expiration —
       // on tolère ce cas sans faire échouer le test.

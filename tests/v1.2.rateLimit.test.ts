@@ -116,13 +116,14 @@ describe("V1.2 — buildRateLimitedResponse", () => {
     const body = (await r.json()) as Record<string, unknown>;
     expect(body.jsonrpc).toBe("2.0");
     expect((body.error as { code: number }).code).toBe(-32029);
-    expect((body.error as { message: string }).message).toBe("Rate limit exceeded");
+    expect((body.error as { message: string }).message).toContain("Limite de requêtes atteinte. Réessayez dans ");
     expect(JSON.stringify(body)).not.toContain("1.2.3.4");
   });
 });
 
 describe("V1.2 — HEAVY_TOOL_NAMES couvre les outils lourds attendus", () => {
   it("contient les outils lourds canoniques", () => {
+    expect(HEAVY_TOOL_NAMES.size).toBe(6);
     for (const t of [
       "inventory_all_layers",
       "recommend_open_data_candidates",

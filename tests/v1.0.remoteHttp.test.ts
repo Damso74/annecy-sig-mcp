@@ -42,13 +42,28 @@ async function connectInMemory(server: Awaited<ReturnType<typeof createAnnecySig
 }
 
 describe("V1.0 — createAnnecySigMcpServer en mode remote public", () => {
-  it("n'enregistre pas les outils internal-only quand allowInternalTools=false", async () => {
+  it.each(["http", "stdio"] as const)("annonce le schéma de filtrage du transport %s", async transport => {
+    const server = createAnnecySigMcpServer(loadConfig(), { transport });
+    const { client } = await connectInMemory(server);
+    try {
+      const { tools } = await client.listTools();
+      expect(tools).toHaveLength(transport === "http" ? 17 : 20);
+      const input = tools.find(tool => tool.name === "query_layer")?.inputSchema.properties;
+      expect(input?.where).toMatchObject(transport === "http" ? { not: {} } : { type: "string" });
+      expect(input?.filters).toMatchObject(transport === "http" ? { type: "array", maxItems: 5 } : { not: {} });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it("exclut les outils internes même avec des options HTTP permissives", async () => {
     const cfg = loadConfig();
     const server = createAnnecySigMcpServer(cfg, {
       transport: "http",
-      publicOnly: true,
-      allowInternalTools: false,
-      defaultMode: "public",
+      publicOnly: false,
+      allowInternalTools: true,
+      defaultMode: "internal",
     });
     const { client } = await connectInMemory(server);
     try {

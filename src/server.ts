@@ -1,8 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod/v3";
-import type { AppConfig } from "./config.js";
-import { modeSchema } from "./utils/validation.js";
-import { isAppError, AppError } from "./utils/errors.js";
+import { PUBLIC_HTTP_POLICY, type AppConfig } from "./config.js";
+import { layerFiltersSchema, modeSchema } from "./utils/validation.js";
+import { isAppError, AppError, errorMessages } from "./utils/errors.js";
 import { runListServices } from "./tools/listServices.js";
 import { runListLayers } from "./tools/listLayers.js";
 import { runDescribeLayer } from "./tools/describeLayer.js";
@@ -20,6 +21,7 @@ import { runGenerateChatbotReadinessReport } from "./tools/generateChatbotReadin
 import { runGenerateInternalDashboardBrief } from "./tools/generateInternalDashboardBrief.js";
 import { runGenerateLayerActionPlan } from "./tools/generateLayerActionPlan.js";
 import { runCitizenQuery } from "./tools/citizenQuery.js";
+import { tools, type ToolPolicy } from "./tools/catalog.js";
 import { withToolTracing } from "./runtime/logger.js";
 import { SERVER_VERSION } from "./runtime/version.js";
 import {
@@ -51,7 +53,7 @@ export interface AnnecySigMcpRuntimeOptions {
    * (`generate_internal_dashboard_brief`, `list_current_works`, `list_late_works`).
    * Défaut : `true` (compat stdio local historique).
    *
-   * En transport HTTP public, on doit le mettre à `false` explicitement.
+   * Le transport HTTP force cette option à `false`.
    */
   allowInternalTools?: boolean;
   /**
@@ -83,13 +85,12 @@ function jsonErr(e: unknown) {
       content: [{ type: "text" as const, text: JSON.stringify({ error: e.toJSON() }, null, 2) }],
     };
   }
-  const message = e instanceof Error ? e.message : String(e);
   return {
     isError: true as const,
     content: [
       {
         type: "text" as const,
-        text: JSON.stringify({ error: { code: "INTERNAL_ERROR", message } }, null, 2),
+        text: JSON.stringify({ error: { code: "INTERNAL_ERROR", message: errorMessages.INTERNAL_ERROR } }, null, 2),
       },
     ],
   };
@@ -116,37 +117,9 @@ function resolveEffectiveMode(
   return effective;
 }
 
-/**
- * Outils dont le `run*` interne enveloppe déjà l'exécution dans
- * `withToolTracing` (cf. `tools/queryLayer.ts`, `tools/works.ts`). On évite
- * de re-wrapper côté server.ts pour ne pas doubler les compteurs.
- */
-const SELF_TRACED_TOOLS: ReadonlySet<string> = new Set([
-  "query_layer",
-  "search_nearby",
-  "list_current_works",
-  "list_late_works",
-]);
-
-/**
- * Wrappe un callback d'outil MCP avec `withToolTracing` quand l'outil n'est
- * pas déjà self-traced. Le contexte (`serviceKey`, `layerId`, `mode`,
- * coordonnées arrondies) est extrait par `ctxFromArgs` pour rester sanitisé.
- *
- * Conserve le type de retour exact du callback pour rester compatible avec
- * la signature attendue par `McpServer.registerTool`.
- */
-function traced<TArgs, TResult>(
-  toolName: string,
-  ctxFromArgs: (args: TArgs) => { serviceKey?: string; layerId?: number; mode?: string; lat?: number; lon?: number },
-  callback: (args: TArgs) => Promise<TResult>,
-): (args: TArgs) => Promise<TResult> {
-  if (SELF_TRACED_TOOLS.has(toolName)) {
-    return callback;
-  }
-  return async (args: TArgs) =>
-    withToolTracing(toolName, ctxFromArgs(args), () => callback(args));
-}
+type ToolArgs<Shape extends z.ZodRawShape> = z.output<z.ZodObject<Shape>>;
+type ToolAction<Shape extends z.ZodRawShape> = (args: ToolArgs<Shape>) => Promise<CallToolResult>;
+type ToolContext<Shape extends z.ZodRawShape> = (args: ToolArgs<Shape>) => Parameters<typeof withToolTracing>[1];
 
 /**
  * Déclare les outils MCP sur un serveur fourni, en tenant compte des
@@ -163,13 +136,26 @@ export function registerAnnecySigTools(
   const options: Required<AnnecySigMcpRuntimeOptions> = {
     ...DEFAULT_RUNTIME_OPTIONS,
     ...runtimeOptions,
+    ...(runtimeOptions?.transport === "http" ? PUBLIC_HTTP_POLICY : {}),
   };
   // Si publicOnly est forcé, on aligne le mode par défaut sur public quoi
   // qu'il arrive — pas de fenêtre d'élévation.
   if (options.publicOnly) options.defaultMode = "public";
 
-  server.registerTool(
-    "list_services",
+  const registerTool = <Shape extends z.ZodRawShape>(
+    policy: ToolPolicy,
+    schema: { description: string; inputSchema: Shape },
+    action: ToolAction<Shape> | { context: ToolContext<Shape>; run: ToolAction<Shape> },
+  ) => {
+    if (policy.internal && !options.allowInternalTools) return;
+    const run = typeof action === "function" ? action : action.run;
+    const callback: ToolAction<Shape> = policy.selfTraced ? run : args =>
+      withToolTracing(policy.name, typeof action === "function" ? {} : action.context(args), () => run(args));
+    server.registerTool(policy.name, { ...schema, inputSchema: z.object(schema.inputSchema) }, callback);
+  };
+
+  registerTool(
+    tools.listServices,
     {
       description:
         "Liste les services SIG Annecy autorisés par l’allowlist (nombre de couches visibles selon le mode). En mode public, le service « travaux » a souvent layersCount=0 pour les couches brutes ; le payload inclut alors publicCitizenAccess avec list_public_works et search_public_works_nearby.",
@@ -177,10 +163,9 @@ export function registerAnnecySigTools(
         mode: modeSchema.optional().describe("public | internal (défaut depuis DEFAULT_MODE)"),
       },
     },
-    traced(
-      "list_services",
-      args => ({ mode: args.mode }),
-      async args => {
+    {
+      context: args => ({ mode: args.mode }),
+      run: async args => {
         try {
           const mode = resolveEffectiveMode(args.mode, cfg, options);
           return jsonOk(runListServices(mode));
@@ -188,11 +173,11 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
-  server.registerTool(
-    "list_layers",
+  registerTool(
+    tools.listLayers,
     {
       description: "Liste les couches autorisées d’un service (filtrées en mode public).",
       inputSchema: {
@@ -200,10 +185,9 @@ export function registerAnnecySigTools(
         mode: modeSchema.optional(),
       },
     },
-    traced(
-      "list_layers",
-      args => ({ serviceKey: args.serviceKey, mode: args.mode }),
-      async args => {
+    {
+      context: args => ({ serviceKey: args.serviceKey, mode: args.mode }),
+      run: async args => {
         try {
           const mode = resolveEffectiveMode(args.mode, cfg, options);
           return jsonOk(runListLayers(args.serviceKey, mode));
@@ -211,11 +195,11 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
-  server.registerTool(
-    "describe_layer",
+  registerTool(
+    tools.describeLayer,
     {
       description:
         "Retourne les métadonnées ArcGIS utiles et le schéma exposé (champs filtrés selon le mode).",
@@ -231,10 +215,9 @@ export function registerAnnecySigTools(
           ),
       },
     },
-    traced(
-      "describe_layer",
-      args => ({ serviceKey: args.serviceKey, layerId: args.layerId, mode: args.mode }),
-      async args => {
+    {
+      context: args => ({ serviceKey: args.serviceKey, layerId: args.layerId, mode: args.mode }),
+      run: async args => {
         try {
           const mode = resolveEffectiveMode(args.mode, cfg, options);
           return jsonOk(
@@ -246,18 +229,23 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
-  server.registerTool(
-    "query_layer",
+  const queryFilterSchema = {
+    where: (options.transport === "http" ? z.never() : z.string()).optional(),
+    filters: (options.transport === "http" ? layerFiltersSchema : z.never()).optional(),
+  };
+
+  registerTool(
+    tools.queryLayer,
     {
       description:
         "Interroge une couche allowlistée (WHERE simple, limite bornée, géométrie WGS84 si demandée).",
       inputSchema: {
         serviceKey: z.string(),
         layerId: z.number().int(),
-        where: z.string().optional(),
+        ...queryFilterSchema,
         outFields: z.array(z.string()).optional(),
         limit: z.number().int().optional(),
         offset: z.number().int().optional(),
@@ -273,6 +261,7 @@ export function registerAnnecySigTools(
             serviceKey: args.serviceKey,
             layerId: args.layerId,
             where: args.where,
+            filters: args.filters,
             outFields: args.outFields,
             limit: args.limit,
             offset: args.offset,
@@ -286,8 +275,8 @@ export function registerAnnecySigTools(
     },
   );
 
-  server.registerTool(
-    "search_nearby",
+  registerTool(
+    tools.searchNearby,
     {
       description:
         "Recherche dans une couche autour d’un point (Haversine côté serveur après requête ArcGIS).",
@@ -297,7 +286,7 @@ export function registerAnnecySigTools(
         lat: z.number(),
         lon: z.number(),
         radiusMeters: z.number().optional(),
-        where: z.string().optional(),
+        ...queryFilterSchema,
         limit: z.number().int().optional(),
         mode: modeSchema.optional(),
       },
@@ -316,6 +305,7 @@ export function registerAnnecySigTools(
             lon,
             radiusMeters,
             where: args.where,
+            filters: args.filters,
             limit: args.limit,
             mode,
           }),
@@ -329,56 +319,54 @@ export function registerAnnecySigTools(
   // ---------------------------------------------------------------------------
   // Outils internal-only — non enregistrés en transport public.
   // ---------------------------------------------------------------------------
-  if (options.allowInternalTools) {
-    server.registerTool(
-      "list_current_works",
-      {
-        description:
-          "Liste les travaux actifs à une date (couche travaux, mode internal requis côté données).",
-        inputSchema: {
-          date: z.string().optional(),
-          includeGeometry: z.boolean().optional(),
-          limit: z.number().int().optional(),
-        },
+  registerTool(
+    tools.listCurrentWorks,
+    {
+      description:
+        "Liste les travaux actifs à une date (couche travaux, mode internal requis côté données).",
+      inputSchema: {
+        date: z.string().optional(),
+        includeGeometry: z.boolean().optional(),
+        limit: z.number().int().optional(),
       },
-      async args => {
-        try {
-          return jsonOk(
-            await runListCurrentWorks(cfg, {
-              date: args.date,
-              includeGeometry: args.includeGeometry,
-              limit: args.limit,
-            }),
-          );
-        } catch (e) {
-          return jsonErr(e);
-        }
-      },
-    );
+    },
+    async args => {
+      try {
+        return jsonOk(
+          await runListCurrentWorks(cfg, {
+            date: args.date,
+            includeGeometry: args.includeGeometry,
+            limit: args.limit,
+          }),
+        );
+      } catch (e) {
+        return jsonErr(e);
+      }
+    },
+  );
 
-    server.registerTool(
-      "list_late_works",
-      {
-        description: "Liste les travaux avec statut « En cours hors délai » (mode internal).",
-        inputSchema: {
-          limit: z.number().int().optional(),
-          includeGeometry: z.boolean().optional(),
-        },
+  registerTool(
+    tools.listLateWorks,
+    {
+      description: "Liste les travaux avec statut « En cours hors délai » (mode internal).",
+      inputSchema: {
+        limit: z.number().int().optional(),
+        includeGeometry: z.boolean().optional(),
       },
-      async args => {
-        try {
-          return jsonOk(
-            await runListLateWorks(cfg, {
-              limit: args.limit,
-              includeGeometry: args.includeGeometry,
-            }),
-          );
-        } catch (e) {
-          return jsonErr(e);
-        }
-      },
-    );
-  }
+    },
+    async args => {
+      try {
+        return jsonOk(
+          await runListLateWorks(cfg, {
+            limit: args.limit,
+            includeGeometry: args.includeGeometry,
+          }),
+        );
+      } catch (e) {
+        return jsonErr(e);
+      }
+    },
+  );
 
   // ---------------------------------------------------------------------------
   // V1.0 — Travaux public-light. Exposés en local **et** en remote public car
@@ -387,8 +375,8 @@ export function registerAnnecySigTools(
   // travaux brute (cf. `list_current_works` / `list_late_works`, qui restent
   // internal-only).
   // ---------------------------------------------------------------------------
-  server.registerTool(
-    "list_public_works",
+  registerTool(
+    tools.listPublicWorks,
     {
       description:
         "Liste **filtrée public-light** des travaux (titre simplifié, statut, dates, secteur). Aucun champ technique ni pièce jointe. Réservé `mode=public`.",
@@ -416,10 +404,9 @@ export function registerAnnecySigTools(
           .describe("Filtre `commune_deleguee` exact (sans wildcards, longueur ≤ 80)."),
       },
     },
-    traced(
-      "list_public_works",
-      () => ({ mode: "public", serviceKey: "travaux" }),
-      async args => {
+    {
+      context: () => ({ mode: "public", serviceKey: "travaux" }),
+      run: async args => {
         try {
           return jsonOk(
             await runListPublicWorks(cfg, {
@@ -435,11 +422,11 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
-  server.registerTool(
-    "search_public_works_nearby",
+  registerTool(
+    tools.searchPublicWorksNearby,
     {
       description:
         "Travaux **public-light** autour d’un point (latitude/longitude) — filtre spatial serveur si possible, fallback Haversine. Distance en mètres dans chaque item.",
@@ -458,10 +445,9 @@ export function registerAnnecySigTools(
           .describe("Inclure la géométrie GeoJSON (défaut false)."),
       },
     },
-    traced(
-      "search_public_works_nearby",
-      args => ({ mode: "public", serviceKey: "travaux", lat: args.latitude, lon: args.longitude }),
-      async args => {
+    {
+      context: args => ({ mode: "public", serviceKey: "travaux", lat: args.latitude, lon: args.longitude }),
+      run: async args => {
         try {
           return jsonOk(
             await runSearchPublicWorksNearby(cfg, {
@@ -477,25 +463,24 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
-  server.registerTool(
-    "count_layer",
+  registerTool(
+    tools.countLayer,
     {
       description:
         "Compte les enregistrements d’une couche allowlistée (returnCountOnly, sans télécharger les géométries).",
       inputSchema: {
         serviceKey: z.string(),
         layerId: z.number().int(),
-        where: z.string().optional(),
+        ...queryFilterSchema,
         mode: modeSchema.optional(),
       },
     },
-    traced(
-      "count_layer",
-      args => ({ serviceKey: args.serviceKey, layerId: args.layerId, mode: args.mode }),
-      async args => {
+    {
+      context: args => ({ serviceKey: args.serviceKey, layerId: args.layerId, mode: args.mode }),
+      run: async args => {
         try {
           const mode = resolveEffectiveMode(args.mode, cfg, options);
           return jsonOk(
@@ -503,6 +488,7 @@ export function registerAnnecySigTools(
               serviceKey: args.serviceKey,
               layerId: args.layerId,
               where: args.where,
+              filters: args.filters,
               mode,
             }),
           );
@@ -510,11 +496,11 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
-  server.registerTool(
-    "inventory_all_layers",
+  registerTool(
+    tools.inventoryAllLayers,
     {
       description:
         "Inventaire des couches visibles pour le mode : comptage, échantillon, nulls, score préliminaire et cas d’usage.",
@@ -543,10 +529,9 @@ export function registerAnnecySigTools(
           .describe("Mode rapide : échantillon minimal (1), comptage conservé ; fiabilité data réduite."),
       },
     },
-    traced(
-      "inventory_all_layers",
-      args => ({ mode: args.mode }),
-      async args => {
+    {
+      context: args => ({ mode: args.mode }),
+      run: async args => {
         try {
           const mode = resolveEffectiveMode(args.mode, cfg, options);
           return jsonOk(
@@ -563,11 +548,11 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
-  server.registerTool(
-    "recommend_layers_for_intent",
+  registerTool(
+    tools.recommendLayersForIntent,
     {
       description:
         "À partir d'une intention citoyenne en français libre (ex. « où me garer en VE près de la mairie »), retourne les couches les plus pertinentes et un appel `query_layer` ou `search_nearby` prêt à l'emploi.",
@@ -581,10 +566,9 @@ export function registerAnnecySigTools(
         maxRecommendations: z.number().int().min(1).max(10).optional(),
       },
     },
-    traced(
-      "recommend_layers_for_intent",
-      args => ({ mode: args.mode, lat: args.lat, lon: args.lon }),
-      async args => {
+    {
+      context: args => ({ mode: args.mode, lat: args.lat, lon: args.lon }),
+      run: async args => {
         try {
           const mode = resolveEffectiveMode(args.mode, cfg, options);
           return jsonOk(
@@ -602,12 +586,12 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
   // V1.2 — outil haut-niveau « citoyen ». Toujours mode public.
-  server.registerTool(
-    "citizen_query",
+  registerTool(
+    tools.citizenQuery,
     {
       description:
         "Outil haut-niveau citoyen. Reçoit une question en français libre et délègue automatiquement aux outils SIG pertinents (search_nearby, list_public_works, etc.). Toujours en mode public, jamais d'invention de données. Si la localisation manque, demande poliment une précision de lieu plutôt que serviceKey/layerId.",
@@ -619,10 +603,9 @@ export function registerAnnecySigTools(
         limit: z.number().int().optional().describe("Plafond résultats (défaut 10)."),
       },
     },
-    traced(
-      "citizen_query",
-      args => ({ mode: "public", lat: args.lat, lon: args.lon }),
-      async args => {
+    {
+      context: args => ({ mode: "public", lat: args.lat, lon: args.lon }),
+      run: async args => {
         try {
           return jsonOk(
             await runCitizenQuery(cfg, {
@@ -637,11 +620,11 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
-  server.registerTool(
-    "recommend_open_data_candidates",
+  registerTool(
+    tools.recommendOpenDataCandidates,
     {
       description:
         "Classe les couches en candidats open data VERT / ORANGE / ROUGE à partir d’un inventaire (qualité, risque, visibilité).",
@@ -662,10 +645,9 @@ export function registerAnnecySigTools(
         fast: z.boolean().optional(),
       },
     },
-    traced(
-      "recommend_open_data_candidates",
-      args => ({ mode: args.mode }),
-      async args => {
+    {
+      context: args => ({ mode: args.mode }),
+      run: async args => {
         try {
           const mode = resolveEffectiveMode(args.mode, cfg, options);
           return jsonOk(
@@ -682,14 +664,20 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
+  const resolveReportMode = (args: { mode?: "public" | "internal"; writeOutput?: boolean }) => {
+    if (options.transport === "http" && args.writeOutput) {
+      throw new AppError("FORBIDDEN", "L’écriture de rapports est réservée au transport stdio.");
+    }
+    return resolveEffectiveMode(args.mode, cfg, options);
+  };
   const formatSchema = z.enum(["json", "markdown"]).optional();
-  const writeOutputSchema = z.boolean().optional().describe("Si true, écrit aussi le rapport dans outputs/.");
+  const writeOutputSchema = z.boolean().optional().describe("Écriture du rapport dans outputs/ en stdio local.");
 
-  server.registerTool(
-    "generate_inventory_report",
+  registerTool(
+    tools.generateInventoryReport,
     {
       description:
         "Rapport synthétique d’inventaire (réutilise inventory_all_layers) : résumé, tops, warnings, actions — JSON ou Markdown.",
@@ -712,12 +700,11 @@ export function registerAnnecySigTools(
         writeOutput: writeOutputSchema,
       },
     },
-    traced(
-      "generate_inventory_report",
-      args => ({ mode: args.mode }),
-      async args => {
+    {
+      context: args => ({ mode: args.mode }),
+      run: async args => {
         try {
-          const mode = resolveEffectiveMode(args.mode, cfg, options);
+          const mode = resolveReportMode(args);
           const format = args.format === "json" ? "json" : "markdown";
           const r = await runGenerateInventoryReport(cfg, {
             mode,
@@ -734,11 +721,11 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
-  server.registerTool(
-    "generate_open_data_brief",
+  registerTool(
+    tools.generateOpenDataBrief,
     {
       description:
         "Note open data synthétique (réutilise recommend_open_data_candidates) : VERT/ORANGE/ROUGE, risques, plan 30 jours.",
@@ -762,12 +749,11 @@ export function registerAnnecySigTools(
         writeOutput: writeOutputSchema,
       },
     },
-    traced(
-      "generate_open_data_brief",
-      args => ({ mode: args.mode }),
-      async args => {
+    {
+      context: args => ({ mode: args.mode }),
+      run: async args => {
         try {
-          const mode = resolveEffectiveMode(args.mode, cfg, options);
+          const mode = resolveReportMode(args);
           const format = args.format === "json" ? "json" : "markdown";
           const r = await runGenerateOpenDataBrief(cfg, {
             mode,
@@ -785,11 +771,11 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
-  server.registerTool(
-    "generate_chatbot_readiness_report",
+  registerTool(
+    tools.generateChatbotReadinessReport,
     {
       description:
         "Évalue la maturité « chatbot citoyen » sur un sous-ensemble de couches (WC, sport, culture, mobilité, etc.).",
@@ -813,12 +799,11 @@ export function registerAnnecySigTools(
         writeOutput: writeOutputSchema,
       },
     },
-    traced(
-      "generate_chatbot_readiness_report",
-      args => ({ mode: args.mode }),
-      async args => {
+    {
+      context: args => ({ mode: args.mode }),
+      run: async args => {
         try {
-          const mode = resolveEffectiveMode(args.mode, cfg, options);
+          const mode = resolveReportMode(args);
           const format = args.format === "json" ? "json" : "markdown";
           const r = await runGenerateChatbotReadinessReport(cfg, {
             mode,
@@ -834,45 +819,42 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
-  if (options.allowInternalTools) {
-    server.registerTool(
-      "generate_internal_dashboard_brief",
-      {
-        description:
-          "Brief dashboard interne (travaux) : actifs, retards, alertes qualité — **internal uniquement**, sans pièces jointes.",
-        inputSchema: {
-          mode: z.literal("internal"),
-          date: z.string().optional(),
-          format: formatSchema,
-          writeOutput: writeOutputSchema,
-        },
+  registerTool(
+    tools.generateInternalDashboardBrief,
+    {
+      description:
+        "Brief dashboard interne (travaux) : actifs, retards, alertes qualité — **internal uniquement**, sans pièces jointes.",
+      inputSchema: {
+        mode: z.literal("internal"),
+        date: z.string().optional(),
+        format: formatSchema,
+        writeOutput: writeOutputSchema,
       },
-      traced(
-        "generate_internal_dashboard_brief",
-        () => ({ mode: "internal" }),
-        async args => {
-          try {
-            const format = args.format === "json" ? "json" : "markdown";
-            const r = await runGenerateInternalDashboardBrief(cfg, {
-              mode: args.mode,
-              date: args.date,
-              format,
-              writeOutput: args.writeOutput,
-            });
-            return jsonOk({ format: r.format, body: r.body, structured: r.structured, output: r.output });
-          } catch (e) {
-            return jsonErr(e);
-          }
-        },
-      ),
-    );
-  }
+    },
+    {
+      context: () => ({ mode: "internal" }),
+      run: async args => {
+        try {
+          const format = args.format === "json" ? "json" : "markdown";
+          const r = await runGenerateInternalDashboardBrief(cfg, {
+            mode: args.mode,
+            date: args.date,
+            format,
+            writeOutput: args.writeOutput,
+          });
+          return jsonOk({ format: r.format, body: r.body, structured: r.structured, output: r.output });
+        } catch (e) {
+          return jsonErr(e);
+        }
+      },
+    },
+  );
 
-  server.registerTool(
-    "generate_layer_action_plan",
+  registerTool(
+    tools.generateLayerActionPlan,
     {
       description:
         "Plan d’action par couche (résumé exécutif, usages chatbot/open data, actions techniques et métier) — JSON ou Markdown.",
@@ -887,12 +869,11 @@ export function registerAnnecySigTools(
         writeOutput: writeOutputSchema,
       },
     },
-    traced(
-      "generate_layer_action_plan",
-      args => ({ serviceKey: args.serviceKey, layerId: args.layerId, mode: args.mode }),
-      async args => {
+    {
+      context: args => ({ serviceKey: args.serviceKey, layerId: args.layerId, mode: args.mode }),
+      run: async args => {
         try {
-          const mode = resolveEffectiveMode(args.mode, cfg, options);
+          const mode = resolveReportMode(args);
           const format = args.format === "json" ? "json" : "markdown";
           const r = await runGenerateLayerActionPlan(cfg, {
             serviceKey: args.serviceKey,
@@ -909,11 +890,11 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 
-  server.registerTool(
-    "detect_data_quality_issues",
+  registerTool(
+    tools.detectDataQualityIssues,
     {
       description: "Échantillonne une couche et produit un rapport de qualité (nulls, géométrie, dates, statuts).",
       inputSchema: {
@@ -923,10 +904,9 @@ export function registerAnnecySigTools(
         mode: modeSchema.optional(),
       },
     },
-    traced(
-      "detect_data_quality_issues",
-      args => ({ serviceKey: args.serviceKey, layerId: args.layerId, mode: args.mode }),
-      async args => {
+    {
+      context: args => ({ serviceKey: args.serviceKey, layerId: args.layerId, mode: args.mode }),
+      run: async args => {
         try {
           const mode = resolveEffectiveMode(args.mode, cfg, options);
           return jsonOk(
@@ -941,7 +921,7 @@ export function registerAnnecySigTools(
           return jsonErr(e);
         }
       },
-    ),
+    },
   );
 }
 

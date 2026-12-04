@@ -78,9 +78,8 @@ Aucun chemin de code ne contourne ce mode. `generate_internal_dashboard_brief`
 
 ## 6. Garde-fous SQL `WHERE`
 
-- Longueur maximale 500 caractères.
-- Liste de motifs SQL dangereux refusés en défense en profondeur (`;`,
-  `--`, `union`, `drop`, …) — voir `src/utils/validation.ts::assertSafeWhere`.
+- En HTTP, les filtres structurés utilisent les champs publics du registre.
+- En stdio, `where` est limité à 500 caractères et contrôlé par `assertSafeWhere`.
 
 ## 7. Limites quantitatives
 
@@ -112,9 +111,10 @@ est **strictement plus restreinte** que le stdio local :
 
 | Aspect | Stdio local | HTTP distant (Vercel) |
 | --- | --- | --- |
-| Mode `internal` | Autorisé selon `DEFAULT_MODE` | **Refusé explicitement** (verrou `REMOTE_PUBLIC_ONLY=true`) |
-| Outils `*_works` / `dashboard` | Enregistrés | **Non enregistrés** par défaut (`REMOTE_ALLOW_INTERNAL_TOOLS=false`) |
-| Auth | Aucune (process child Cursor) | **Bearer token obligatoire** via `MCP_PUBLIC_READ_TOKEN` |
+| Mode `internal` | Autorisé selon `DEFAULT_MODE` | Refusé |
+| Outils travaux internes et dashboard | Enregistrés | Masqués |
+| Auth | Aucune (processus enfant du client MCP) | Bearer requis si `MCP_PUBLIC_READ_TOKEN` est configuré |
+| Écriture de rapports | Autorisée via `writeOutput` | Refusée |
 | Réseau | Stdio (process) | HTTPS (Vercel function, runtime nodejs20.x) |
 | Logs | stderr uniquement (stdout réservé MCP) | `console.error` (stderr) côté serveur Vercel — jamais renvoyé au client |
 | `mode=restricted` | Non implémenté | Non implémenté (à arbitrer dans une release ultérieure) |
@@ -123,7 +123,7 @@ est **strictement plus restreinte** que le stdio local :
 
 | Surface | Hardening |
 | --- | --- |
-| Transport HTTP `/api/mcp` | `publicOnly=true` par défaut, refus explicite `mode=internal`, Bearer obligatoire si `MCP_PUBLIC_READ_TOKEN` défini |
+| Transport HTTP `/api/mcp` | Périmètre public imposé dans le registre des outils, Bearer requis si `MCP_PUBLIC_READ_TOKEN` est configuré |
 | URLs ArcGIS | `assertArcgisUrl` : HTTPS, hôte `portailsig.annecy.fr` uniquement, préfixe `ANNECY_SIG_BASE_URL`, méthode GET uniquement |
 | Champs ArcGIS | Allowlist par couche (`registry.fields.generated.ts`), filtrage des champs sensibles avant exposition (mode public) |
 | Travaux | Couche `travaux/3` : `publicFields = []` ; outils internes (`list_current_works`, `list_late_works`, `generate_internal_dashboard_brief`) **jamais** enregistrés sur le remote public |
@@ -137,10 +137,8 @@ est **strictement plus restreinte** que le stdio local :
   explicite : *« Le transport HTTP public n'autorise pas le mode internal.
   Utiliser le MCP local stdio ou une future passerelle restricted validée
   DSI. »*
-- L'enregistrement des outils internal-only est conditionné à
-  `REMOTE_ALLOW_INTERNAL_TOOLS=true` (défaut `false`) — à n'activer que
-  derrière une passerelle restricted authentifiée, **non implémentée dans
-  cette release**.
+- Le transport stdio local est le point d’accès aux outils internes et aux
+  exports de rapports.
 - L'auth Bearer (`MCP_PUBLIC_READ_TOKEN`) compare en *constant time* et
   n'est jamais journalisée.
 - `/api/health` ne fait **aucun appel** vers le portail SIG — c'est un
@@ -303,24 +301,32 @@ V1.2 ajoute des verrous opérationnels autour du système Bearer existant
   }
   ```
 
-- L'IP n'est **jamais** renvoyée au client. Dans les logs, elle est tronquée
-  / hashée (`redactIp`).
+- L’IP sert au calcul du quota. Elle est omise des réponses et des journaux.
 - `OPTIONS` n'est jamais rate-limité.
-- Le rate limit est évalué **avant** l'auth Bearer pour limiter le brute
-  force sur le token.
-- Backend par défaut : in-memory (`InMemoryRateLimitStore`), suffisant en
-  local et acceptable en single-instance Vercel. Pour multi-instance,
-  configurer Upstash Redis via `UPSTASH_REDIS_REST_URL` /
-  `UPSTASH_REDIS_REST_TOKEN` ; sinon le serveur retombe sur la mémoire et
-  `/api/health/internal` reflète `rateLimit.store = "memory"` plutôt que
-  `"upstash"`.
+- Les quotas IP et global s’appliquent avant l’authentification. Après celle-ci,
+  le corps JSON est lu une fois, avec un plafond de 256 Kio, puis chaque appel
+  lourd du lot consomme son quota horaire.
+- Le backend Upstash Redis partagé est recommandé en environnement Vercel ou
+  Node de production. Sans les deux variables Upstash, le compteur reste en
+  mémoire : chaque instance compte indépendamment, les limites effectives
+  peuvent donc être multipliées par le nombre d’instances actives et sont
+  remises à zéro à chaque démarrage à froid. En hébergement, ce repli émet
+  l’avertissement structuré `rate_limit.memory_fallback` à l’initialisation du
+  store et `/api/health/internal` expose `rateLimit.storeType: "memory"`.
+- `MCP_RATE_LIMIT_REQUIRE_SHARED=true` (défaut `false`) interdit ce repli :
+  sans Redis, `/api/mcp` répond HTTP `503` avec le code JSON-RPC `-32031`.
+- Une configuration Redis incomplète (une seule des deux variables) ou un
+  backend en panne produit toujours un HTTP `503` (`-32031`), quel que soit
+  l’environnement.
 
 ### 14.2 Timeouts
 
 - `MCP_REQUEST_TIMEOUT_MS` (défaut 25 000) — timeout global d'une requête
   `/api/mcp`. En cas de dépassement, réponse JSON-RPC `-32030` (`Request
   timeout`) HTTP 504.
-- `MCP_HEAVY_TOOL_TIMEOUT_MS` (défaut 20 000) — appliqué aux outils lourds.
+- `MCP_HEAVY_TOOL_TIMEOUT_MS` (défaut 20 000) — borne le budget depuis l’entrée
+  HTTP pour les outils lourds. L’expiration annule la lecture du corps et les
+  appels ArcGIS en cours.
 - `ARCGIS_TIMEOUT_MS` reste le timeout unitaire des appels ArcGIS et n'est
   **pas** modifié.
 
@@ -345,10 +351,9 @@ V1.2 ajoute des verrous opérationnels autour du système Bearer existant
 
 - `/api/health/internal` (protégé) expose `uptimeMs`, stats cache ArcGIS,
   compteurs outils, état du rate limiter et flags de configuration non
-  sensibles. Auth Bearer obligatoire :
-  - `MCP_ADMIN_TOKEN` si défini (recommandé en prod) ;
-  - sinon fallback `MCP_PUBLIC_READ_TOKEN` ;
-  - sinon, en environnement remote / prod, l'endpoint répond 401.
+  sensibles. L’accès exige `MCP_ADMIN_TOKEN`, avec une valeur distincte de
+  `MCP_PUBLIC_READ_TOKEN`. La route répond `401` si l’accès admin est absent,
+  invalide ou partagé avec la lecture publique.
 
   Aucun secret (token, valeur attendue, env brute) n'est jamais exposé
   dans cette réponse — y compris pas de hash partiel.
@@ -368,11 +373,10 @@ V1.2 ajoute des verrous opérationnels autour du système Bearer existant
 
 ### 14.5 Logs sanitisés
 
-- `runtime/logger.ts` redacte automatiquement toute occurrence de
-  `Authorization: ...`, `Bearer ...`, `token=...` ou séquence longue
-  ressemblant à un secret avant écriture sur stderr.
-- Les coordonnées éventuellement loguées sont arrondies à 3 décimales via
-  `roundCoord`. La pratique recommandée reste de ne pas les logger.
+- `src/runtime/logger.ts` écrit des événements structurés sur stderr. Les traces
+  gardent les codes stables et les références de couches autorisées. Le texte des
+  exceptions, les en-têtes, les IP et les coordonnées sont omis.
+- Les erreurs HTTP MCP utilisent des codes stables et des messages génériques.
 - `withToolTracing` est appliqué à **tous** les outils MCP (registration
   côté `src/server.ts`) — `toolCallsTotal`, `toolErrorsTotal`,
   `lastToolErrorMessage` (sanitisé) sont disponibles côté
