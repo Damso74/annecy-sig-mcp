@@ -23,7 +23,7 @@
     "check:registry": "tsx scripts/sync-registry-from-arcgis.ts --check"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "keywords": [
     "mcp",
