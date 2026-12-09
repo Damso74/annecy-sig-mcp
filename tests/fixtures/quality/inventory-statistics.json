@@ -1,0 +1,16 @@
+{
+  "rows": [
+    { "label": "Équipement fictif A", "address": "", "capacity": 0, "open": false, "schedule": "Matin" },
+    { "label": null, "address": "Secteur fictif B", "capacity": 5, "open": true, "schedule": " " },
+    { "label": "Équipement fictif C", "address": null, "capacity": 9, "open": false }
+  ],
+  "properties": {
+    "OBJECTID": 7,
+    "DENOMINATION": "Équipement fictif",
+    "ADRESSE": "Secteur de test",
+    "NOTE_METIER": "Valeur interne fictive",
+    "CREATED_USER": "identité factice",
+    "CONTACT_EMAIL": "personne@example.test",
+    "UNKNOWN_FIELD": "Champ non autorisé"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "id": 5,
+    "name": "Équipement fictif de recette",
+    "geometryType": "esriGeometryPoint",
+    "objectIdField": "OBJECTID",
+    "capabilities": "Query",
+    "fields": [
+      { "name": "OBJECTID", "type": "esriFieldTypeOID", "nullable": false },
+      { "name": "DENOMINATION", "type": "esriFieldTypeString" },
+      { "name": "ADRESSE", "type": "esriFieldTypeString" },
+      { "name": "COMMUNE", "type": "esriFieldTypeString" },
+      { "name": "created_user", "type": "esriFieldTypeString" }
+    ],
+    "custom": {
+      "description": "Description fictive conservée",
+      "editorTrackingInfo": { "description": "MARQUEUR_EDITION_FICTIF" },
+      "password": "MARQUEUR_CONFIDENTIEL_FICTIF"
+    }
+  },
+  "query": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "geometry": { "type": "Point", "coordinates": [0, 0] },
+        "properties": {
+          "OBJECTID": 41,
+          "DENOMINATION": "Équipement fictif A",
+          "ADRESSE": "Secteur fictif A",
+          "COMMUNE": "Commune fictive",
+          "created_user": "MARQUEUR_EDITION_FICTIF",
+          "HORS_REGISTRE": "MARQUEUR_HORS_REGISTRE_FICTIF"
+        }
+      },
+      {
+        "type": "Feature",
+        "geometry": { "type": "Point", "coordinates": [0.001, 0] },
+        "properties": {
+          "OBJECTID": 42,
+          "DENOMINATION": "Équipement fictif B",
+          "ADRESSE": "  ",
+          "COMMUNE": "Commune fictive"
+        }
+      }
+    ]
+  }
+}

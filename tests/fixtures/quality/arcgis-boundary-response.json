@@ -1,0 +1,12 @@
+{
+  "type": "FeatureCollection",
+  "exceededTransferLimit": true,
+  "features": [
+    { "type": "Feature", "geometry": null, "properties": null },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [0.001, 0] },
+      "properties": { "OBJECTID": 2 }
+    }
+  ]
+}

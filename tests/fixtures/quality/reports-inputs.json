@@ -1,0 +1,103 @@
+{
+  "inventory": {
+    "mode": "public",
+    "requestedSampleLimit": 5,
+    "effectiveSampleLimit": 5,
+    "sampleLimit": 5,
+    "samplingMode": "standard",
+    "samplingReliabilityNote": "Échantillon synthétique de cinq équipements.",
+    "layers": [
+      {
+        "serviceKey": "equipements",
+        "layerId": 5,
+        "layerName": "WC fictifs",
+        "visibility": "public",
+        "riskLevel": "green",
+        "geometryType": "esriGeometryPoint",
+        "count": 5,
+        "fields": { "publicFields": ["denomination", "adresse"] },
+        "sampleReturned": 5,
+        "hasGeometryInSample": true,
+        "geometryStatus": "present",
+        "sampleStatus": "ok",
+        "sampleFallbackUsed": "registry_valid",
+        "fieldValidation": {
+          "validFields": ["DENOMINATION", "ADRESSE"],
+          "missingFields": [],
+          "ignoredFields": [],
+          "objectIdField": "OBJECTID",
+          "geometryType": "esriGeometryPoint",
+          "supportsQuery": true
+        },
+        "nullRateSummary": { "denomination": 0, "adresse": 0 },
+        "warnings": [],
+        "diagnostics": [],
+        "suggestedUseCases": ["Orientation citoyenne fictive"],
+        "preliminaryQualityScore": 92,
+        "scoreBreakdown": {},
+        "semanticMappings": { "labelField": "denomination", "addressField": "adresse", "geometryRequired": true },
+        "semanticValidation": {
+          "validMappings": { "labelField": "DENOMINATION", "addressField": "ADRESSE" },
+          "invalidMappings": [],
+          "missingEssentialMappings": [],
+          "warnings": []
+        },
+        "semanticCoverage": {
+          "totalFeatures": 5,
+          "coverageByMapping": {
+            "labelField": { "field": "denomination", "nonNullCount": 5, "nullCount": 0, "coverageRatio": 1 },
+            "addressField": { "field": "adresse", "nonNullCount": 5, "nullCount": 0, "coverageRatio": 1 }
+          },
+          "warnings": []
+        },
+        "usageStatus": "ready",
+        "usageWarnings": [],
+        "technicalScore": 100,
+        "dataQualityScore": 92,
+        "samplingMode": "standard"
+      }
+    ],
+    "source": {
+      "type": "annecy_sig_mcp_inventory",
+      "schemaVersion": "inventory.v1",
+      "serverVersion": "fixture",
+      "runtimeMs": 0,
+      "layersScanned": 1,
+      "diagnostics": { "failedSamples": 0, "emptySamples": 0, "geometryUnknownLayers": 0 },
+      "execution": {
+        "concurrency": 1,
+        "fast": false,
+        "requestedSampleLimit": 5,
+        "effectiveSampleLimit": 5,
+        "serviceKeysFilter": ["equipements"],
+        "targetsFilter": [{ "serviceKey": "equipements", "layerId": 5 }]
+      }
+    }
+  },
+  "currentWorks": {
+    "date": "2026-12-09",
+    "travaux": [
+      {
+        "titre": "Chantier fictif",
+        "adresse": "Rue fictive",
+        "statut_interne": "Anomalie",
+        "geometry": null,
+        "URL_PJ": "https://example.test/annexe-fictive.pdf",
+        "Url_Piece_Jointe": "https://example.test/autre-annexe-fictive.pdf",
+        "CREATED_USER": "agent-fictif-a",
+        "created_date": 1,
+        "Last_Edited_User": "agent-fictif-b",
+        "LAST_EDITED_DATE": 2
+      }
+    ],
+    "warnings": [],
+    "stats": { "totalReturned": 1, "withoutGeometry": 1, "withoutAddress": 0, "withoutTitle": 0, "byStatus": { "Anomalie": 1 } },
+    "source": { "type": "annecy_sig_mcp_travaux", "filter": "filtre synthétique courant" }
+  },
+  "lateWorks": {
+    "travaux": [],
+    "warnings": [],
+    "stats": { "totalReturned": 0, "withoutGeometry": 0, "withoutAddress": 0, "withoutTitle": 0, "byStatus": {} },
+    "source": { "type": "annecy_sig_mcp_travaux", "filter": "filtre synthétique retard" }
+  }
+}

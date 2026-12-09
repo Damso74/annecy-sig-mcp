@@ -1,0 +1,27 @@
+{
+  "count": { "count": 2 },
+  "metadata": {
+    "geometryType": "esriGeometryPoint",
+    "objectIdField": "OBJECTID",
+    "capabilities": "Query",
+    "fields": [
+      { "name": "OBJECTID", "type": "esriFieldTypeOID" },
+      { "name": "DENOMINATION", "type": "esriFieldTypeString" },
+      { "name": "ADRESSE", "type": "esriFieldTypeString" },
+      { "name": "HORAIRE", "type": "esriFieldTypeString" }
+    ]
+  },
+  "sample": {
+    "exceededTransferLimit": true,
+    "features": [
+      {
+        "geometry": { "x": 0, "y": 0 },
+        "attributes": { "OBJECTID": 1, "DENOMINATION": "WC fictifs A", "ADRESSE": "Secteur fictif A", "HORAIRE": "Matin" }
+      },
+      {
+        "geometry": null,
+        "attributes": { "OBJECTID": 2, "DENOMINATION": null, "ADRESSE": "Secteur fictif B", "HORAIRE": " " }
+      }
+    ]
+  }
+}

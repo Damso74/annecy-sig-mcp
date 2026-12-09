@@ -1,10 +1,12 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  envDir: false,
   test: {
     globals: false,
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    setupFiles: ["tests/helpers/offlineFetchGuard.ts"],
     coverage: {
       provider: "v8",
       reporter: ["text-summary", "html", "json-summary"],

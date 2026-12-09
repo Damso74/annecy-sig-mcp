@@ -1,21 +1,34 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import {
   isOutOfScopeIntent,
   isWorksIntent,
   runCitizenQuery,
 } from "../src/tools/citizenQuery.js";
+import { installMockArcgisClient } from "./helpers/mockArcgisClient.js";
 
 /**
- * Tests offline `citizen_query` — on n'appelle pas ArcGIS : on s'arrête
- * volontairement sur les chemins « needs_location » et « out_of_scope ».
+ * Tests offline `citizen_query` : chemins de refus, demande de localisation
+ * et réponses routées à partir de doubles ArcGIS.
  *
- * Aucun appel réseau n'est attendu : si une intention serait routable, on
- * vérifie au moins le statut, l'absence d'invention et la présence du
- * disclaimer.
+ * Les intentions routables utilisent un schéma minimal et un échantillon
+ * vide simulés, sans aucun accès au portail.
  */
 
 const cfg = loadConfig();
+let restore: (() => void) | undefined;
+
+beforeEach(() => {
+  ({ restore } = installMockArcgisClient([
+    { match: "/query", body: { type: "FeatureCollection", features: [] } },
+    { match: "f=pjson", body: {
+      objectIdField: "OBJECTID", capabilities: "Query",
+      fields: [{ name: "OBJECTID", type: "esriFieldTypeOID" }],
+    } },
+  ]));
+});
+
+afterEach(() => { restore?.(); restore = undefined; });
 
 describe("V1.2 — runCitizenQuery (offline)", () => {
   it("question vide ou trop courte : out_of_scope, pas d'invention", async () => {
