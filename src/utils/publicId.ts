@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { isHostedRuntime } from "../config.js";
 import { logger } from "../runtime/logger.js";
+import { AppError } from "./errors.js";
 
 /**
  * V1.0 — génération d’identifiants publics **opaques** pour les vues
@@ -10,13 +12,12 @@ import { logger } from "../runtime/logger.js";
  *   préfixé) faciliterait la corrélation avec d’autres flux internes (export
  *   métier DSI, dossier travaux, archives, etc.).
  * - On hashe `serviceKey:layerId:objectid:salt` en SHA-256 et on tronque à
- *   12 caractères hex. C’est suffisant pour distinguer 1e9 entités sans
- *   collision pratique (≈ 16M valeurs possibles, soit < 10⁻³ collision sur
- *   un volume travaux Annecy).
+ *   12 caractères hex (48 bits). Ce format historique n'est pas une garantie
+ *   d'unicité ; tout changement d'algorithme ou de longueur doit être coordonné.
  * - Le **salt** est lu dans `PUBLIC_WORK_ID_SALT`. En son absence, on retombe
  *   sur un fallback stable mais explicitement non sensible — utile en local
- *   et dans les tests offline. En production Vercel, la variable **doit**
- *   être définie (cf. `SECURITY.md` §10 et `README.md` §8).
+ *   et dans les tests offline. En hébergement, l'absence de salt ou le
+ *   fallback public bloque la génération (cf. `SECURITY.md` §10).
  * - L’identifiant n’est **pas** réversible côté client : reconstituer
  *   l’`OBJECTID` exigerait à la fois le salt secret et la connaissance
  *   de la plage d’`OBJECTID` du flux, ce qui sort du périmètre public.
@@ -32,13 +33,17 @@ const FALLBACK_SALT = "annecy-sig-mcp-local-dev-salt-not-for-production";
 
 let fallbackWarned = false;
 
-/** Lit le salt depuis `process.env.PUBLIC_WORK_ID_SALT` ou retombe sur un fallback. */
+/** Refuse le fallback public en hébergement ; le réserve au développement local. */
 export function getPublicWorkIdSalt(): string {
-  const raw = process.env.PUBLIC_WORK_ID_SALT;
-  if (raw && raw.trim() !== "") return raw.trim();
+  const salt = process.env.PUBLIC_WORK_ID_SALT?.trim();
+  const hosted = isHostedRuntime();
+  if (salt && (!hosted || salt !== FALLBACK_SALT)) return salt;
   if (!fallbackWarned) {
     fallbackWarned = true;
     logger.warn("public_id.salt_missing");
+  }
+  if (hosted) {
+    throw new AppError("INTERNAL_ERROR", "Identifiants publics indisponibles : configuration serveur incomplète.");
   }
   return FALLBACK_SALT;
 }
