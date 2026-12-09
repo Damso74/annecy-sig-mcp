@@ -215,7 +215,7 @@ export async function buildInventoryLayerRow(
       fetchInventorySampleWithFallbacks(cfg, entry, effectiveSampleLimit, fieldValidation),
     ]);
 
-    let cleanedRows: Record<string, unknown>[] = [];
+    const cleanedRows: Record<string, unknown>[] = [];
     let sampleReturned = 0;
 
     if (sample.sampleStatus === "failed") {

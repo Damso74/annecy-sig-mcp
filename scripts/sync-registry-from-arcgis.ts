@@ -24,7 +24,7 @@
  *             courant ne correspond plus à la réalité ArcGIS (drift CI).
  */
 import { writeFileSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/config.js";
 import { getLayerMetadata } from "../src/arcgis/client.js";
@@ -83,7 +83,6 @@ async function buildOverride(entry: LayerRegistryEntry): Promise<Override> {
   const cfg = loadConfig();
   const meta = await getLayerMetadata(entry.serviceKey, cfg, entry.servicePath, entry.layerId);
   const arcgisFields = (meta.fields ?? []).map(f => f.name).filter((x): x is string => Boolean(x));
-  const arcgisLc = new Set(arcgisFields.map(x => x.toLowerCase()));
 
   const { genericPublic } = genericFor(entry);
   const wantedPublicLc = new Set(genericPublic.map(x => x.toLowerCase()));

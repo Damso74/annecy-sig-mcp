@@ -11,6 +11,7 @@ const fieldNamePattern = /^[a-z_]\w*$/i;
 export const layerFiltersSchema = z.array(z.object({
   field: z.string().regex(fieldNamePattern).max(64),
   op: z.enum(["eq", "ne", "lt", "lte", "gt", "gte"]),
+  // eslint-disable-next-line no-control-regex -- Rejet volontaire des caractères de contrôle dans les filtres publics.
   value: z.union([z.number().finite(), z.string().max(80).regex(/^[^\\\x00-\x1f\x7f]*$/u)]),
 }).strict()).max(5);
 
