@@ -1,5 +1,10 @@
 # Revue qualité — 9 décembre 2026
 
+**Suivi du même jour : les sept défauts sont corrigés sur
+`codex/correctifs-20261209`.** Les constats et résultats de la revue initiale
+ci-dessous sont conservés comme historique ; les résultats après correction
+figurent dans la section « Suivi des correctifs » en fin de document.
+
 Mission exécutée sur YogaPro7, branche `codex/qualite-20261209`, base
 `6e896deb33ddf6d913d54544ca80f65a36f04afe` (également `origin/main` local au départ).
 Revue du code exécutable et tests unitaires simulés ; aucune vérification du SIG réel.
@@ -171,3 +176,101 @@ production, puis réactiver leurs dix tests. Choisir et configurer un linter.
 Le script API standard exige toujours les artefacts de compilation : le contrôle
 complémentaire depuis les sources ne certifie pas ces artefacts ni le déploiement.
 Une validation Node 24 et une recette réseau éventuelle relèvent d'une autre mission.
+
+## Suivi des correctifs — 9 décembre 2026
+
+Mission sur `YOGAPRO7`, branche `codex/correctifs-20261209`, depuis `a4c062d`
+(`origin/codex/qualite-20261209` local). Aucun merge ni conflit. Node `22.12.0`,
+npm `11.3.0`, TypeScript `5.9.3`, Vitest `5.1.2`.
+
+### Corrections et régressions couvertes
+
+| Défaut | Correction minimale et vérification |
+| --- | --- |
+| Q-PROJECTION | Les projections publiques équipements et mobilité lisent les propriétés filtrées par les champs autorisés avant normalisation. Tests `query_layer` et `search_nearby` avec téléphone et nom en surplus refusés ; téléphone explicitement autorisé conservé. Une fixture spatiale mobilité utilise désormais `TITRE`, champ autorisé, à la place de `NOM`. |
+| Q-R01 | Le brief passe `travauxTier` à la recommandation puis au classement. La valeur de repli est capturée avant l'attente de l'inventaire ; aucune mutation de `process.env`. Deux briefs concurrents sont classés rouge/orange indépendamment, sans modifier l'environnement pendant ou après leurs appels ; le chemin d'erreur est aussi couvert. |
+| Q-03 | `exceededTransferLimit === true` est reporté dans `rawExceeded` pour GeoJSON comme pour Esri JSON. Les valeurs absente, fausse ou chaîne `"true"` ne déclenchent pas cet indicateur. |
+| Q-INV-01 | Les coordonnées GeoJSON vides, leurs tableaux imbriqués vides et les collections de géométries vides sont reconnues comme manquantes. Les cas non vides et le point Esri `{ x: 0, y: 0 }` sont conservés. Le helper détecte le vide ; il ne valide pas toute la conformité géométrique. |
+| Q-COUNT | Le comptage doit être un entier sûr non négatif. Tests des nombres négatifs, fractions, non-finis et entier non sûr ; zéro et entier positif acceptés. |
+| Q-02 | Le maximum est normalisé avant de borner le défaut : maximum `-2` et défaut `100` donnent bien le couple `1/1`. |
+| Q-01 | La garde URL compare l'origine et la frontière du chemin, avec refus des identifiants dans l'URL. Tests du préfixe voisin, d'un port différent et d'un identifiant ; base exacte, paramètres et slash final acceptés. |
+
+Les dix attentes ignorées de la revue initiale sont réactivées, avec 32 cas
+supplémentaires. Aucun changement de registre, d'allowlist, de mode public ou
+de schéma de sortie ; aucun nouveau champ exposé.
+
+| Suite qualité | Réussites après correction | Ignorés |
+| --- | ---: | ---: |
+| `qualityTools` | 29 | 0 |
+| `qualityInventory` | 44 | 0 |
+| `qualityReports` | 19 | 0 |
+| `qualityArcgisBoundaries` | 20 | 0 |
+| **Total ciblé** | **112** | **0** |
+
+### Linter
+
+Ajout de `npm run lint` et d'une configuration ESLint à plat, suivant le
+[guide officiel typescript-eslint](https://typescript-eslint.io/getting-started/).
+Le contrôle couvre `src`, `api`, `tests`, `scripts` et les configurations ciblées,
+sans analyse de types supplémentaire ni règle de formatage. Les règles
+recommandées JavaScript/TypeScript sont activées ; `no-explicit-any` reste désactivée
+pour les objets dynamiques existants, et les paramètres/catch préfixés `_` sont
+acceptés. Le rejet volontaire des caractères de contrôle dans les filtres publics
+possède une exception locale documentée à `no-control-regex`.
+
+Les seuls nettoyages associés sont quatre imports/variables inutilisés retirés,
+un `let` devenu `const` et une ancienne directive eslint sans effet retirée.
+Versions de développement épinglées : ESLint / `@eslint/js` `9.39.5`,
+`typescript-eslint` `8.46.4`, compatibles avec le Node `22.12.0` disponible.
+Les entrées préexistantes du lockfile et les dépendances de production sont
+inchangées ; 111 entrées de développement ajoutées. Les métadonnées `libc` Linux
+que npm avait supprimées ont été conservées. npm avertit qu'ESLint 9 n'est plus
+maintenu ; le passage à ESLint 10 requiert un Node plus récent selon les
+[prérequis officiels](https://eslint.org/docs/latest/use/getting-started/) et reste à qualifier
+séparément. Aucun changement de runtime n'est effectué ici.
+
+### Validation exacte après correction
+
+`$T` désigne `C:\Users\credo\Code\_pilotage\tmp\annecy-sig-mcp-correctifs-20261209`.
+Les configurations auxiliaires, journaux, exports, caches et fichiers temporaires
+y résident. TMP/TEMP et `REPORT_OUTPUT_DIR` pointent dans ce répertoire.
+`NODE_OPTIONS=--max-old-space-size=512` borne le heap de chaque processus.
+Les vérifications ont tourné en série, avec un seul worker Vitest,
+`fileParallelism: false` et `maxConcurrency: 1`.
+
+La configuration auxiliaire importe celle du dépôt, garde `envDir: false` et
+exclut `*.e2e.test.ts` / `*.integration.test.ts`. `RUN_NETWORK_TESTS=false`,
+`TEST_LOCAL_REDIS=0`, backend Redis désactivé et tokens HTTP vides pour les suites
+unitaires qui attendent l'authentification désactivée. Le garde fetch de la revue
+initiale reste actif : aucun appel fetch non simulé n'a été constaté.
+
+| Commande | Résultat |
+| --- | --- |
+| `npm install --save-dev --save-exact eslint@9.39.5 @eslint/js@9.39.5 typescript-eslint@8.46.4 --ignore-scripts --no-audit --no-fund --cache "$T\npm-cache"` | code 0, 162 paquets ajoutés ; dépendances de production inchangées |
+| `npm ci --ignore-scripts --no-audit --no-fund --cache "$T\npm-cache"` | code 0, 309 paquets installés, lockfile inchangé |
+| `npm run lint` | code 0, 0 erreur, 0 avertissement |
+| `npm run typecheck` | code 0, 0 erreur |
+| `npm run typecheck:api` | code 2, les 3 erreurs TS2307 préexistantes sur les imports `dist/runtime/httpHandler.js`, aucun artefact compilé créé |
+| `node "$T\typecheck-api-source.mjs"` | code 0, 0 erreur ; adaptateurs API contrôlés depuis les sources, sans émission |
+| `node node_modules/typescript/bin/tsc --noEmit -p "$T\tsconfig.tests-quality.json"` | code 0, 0 erreur sur tests qualité et support ciblé |
+| `node node_modules/vitest/vitest.mjs run --config "$T\vitest.offline.config.ts" --configLoader runner --reporter=default --reporter=json --outputFile.json="$T\tests-unitaires.json" --silent=passed-only` | code 0, **47 fichiers réussis, 479 tests réussis, 0 échec, 5 ignorés**, 17,59 s |
+| `git diff --check` | code 0 |
+
+La première passe unitaire avait 473 réussites, 6 échecs et 5 ignorés : le jeton
+factice imposé dans la commande déclenchait une réponse 401 dans `requestBudget`.
+Après correction de ce seul paramètre d'exécution, les six tests passent sans
+modification de leur code. Les journaux de cette passe sont conservés dans `$T`
+sous `tests-unitaires-initial.*`. Une première invocation lint avec arguments
+transmis par npm/PowerShell a aussi échoué sur leur interprétation ; le contrôle
+direct a ensuite relevé six erreurs et un avertissement, tous corrigés avant le
+`npm run lint` final réussi.
+
+### Limites et suites restantes
+
+Les sept défauts sont clos dans le code et les tests simulés. Les cinq tests réseau
+historiques restent volontairement ignorés. Le contrôle API standard dépend toujours
+de `dist` : le contrôle depuis les sources ne qualifie ni ces artefacts ni le
+déploiement. Node 24 et l'évolution future du linter restent à qualifier.
+Aucun Docker, E2E, build, smoke, runner CI, déploiement, release, migration ou appel
+réel au portail SIG. Aucun fichier `.env*`, workflow CI ou donnée métier consulté
+ou modifié. Aucun push ni opération de PR effectués par cette mission.
