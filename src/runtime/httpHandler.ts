@@ -113,6 +113,10 @@ function withCorsHeaders(response: Response, cfg: AppConfig, requestOrigin: stri
 
 const MAX_REQUEST_KIB = 256;
 const MAX_REQUEST_BYTES = MAX_REQUEST_KIB * 1024;
+const MAX_BATCH_MESSAGES = 100;
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+// Réserve pour les identifiants issus du corps borné, les erreurs et la syntaxe du lot.
+const RESPONSE_ERROR_RESERVE = MAX_REQUEST_BYTES + MAX_BATCH_MESSAGES * 256 + 2;
 const invalidJsonMessage = "Le corps de la requête contient du JSON invalide. Vérifiez sa syntaxe.";
 
 function rpcError(status: number, code: number, message: string, headers?: Record<string, string>): Response {
@@ -159,12 +163,12 @@ async function readJsonBody(req: Request, signal: AbortSignal): Promise<{ body: 
   }
 }
 
-function heavyToolCalls(body: unknown): string[] {
+function toolCalls(body: unknown): string[] {
   const messages = (Array.isArray(body) ? body : [body]) as
     Array<{ method?: string; params?: { name?: unknown } } | null>;
   return messages.flatMap(message => {
     const name = message?.params?.name;
-    return message?.method === "tools/call" && typeof name === "string" && HEAVY_TOOL_NAMES.has(name) ? [name] : [];
+    return message?.method === "tools/call" && typeof name === "string" ? [name] : [];
   });
 }
 
@@ -262,9 +266,27 @@ export async function handleHttpMcpRequest(
         if ("error" in parsed) return parsed.error;
         parsedBody = parsed.body;
       }
-      const heavyCalls = heavyToolCalls(parsedBody);
+      if (Array.isArray(parsedBody) && parsedBody.length > MAX_BATCH_MESSAGES) {
+        return rpcError(400, -32600, "Un lot MCP ne peut pas dépasser 100 messages.");
+      }
+      const calls = toolCalls(parsedBody);
+      const heavyCalls = calls.filter(name => HEAVY_TOOL_NAMES.has(name));
       if (heavyCalls.length) setBudget(Math.min(cfg.remote.heavyToolTimeoutMs, cfg.remote.requestTimeoutMs));
       if (store) {
+        // La première unité est déjà facturée avant l'authentification. Réserver
+        // les suivantes avant tout outil évite une exécution partielle du lot.
+        for (let i = 1; i < calls.length; i++) {
+          const decision = await evaluateRateLimit(store, {
+            enabled: true,
+            ipPerMinute: cfg.remote.rateLimitIpPerMinute,
+            globalPerMinute: cfg.remote.rateLimitGlobalPerMinute,
+            heavyToolPerHour: cfg.remote.rateLimitHeavyToolPerHour,
+          }, { ip, signal });
+          if (!decision.ok && decision.retryAfterSeconds !== undefined) {
+            logger.warn("rate_limit.blocked", { reason: decision.reason });
+            return buildRateLimitedResponse(decision.retryAfterSeconds);
+          }
+        }
         for (const name of heavyCalls) {
           const decision = await evaluateHeavyToolRateLimit(store, cfg.remote.rateLimitHeavyToolPerHour, { ip, toolName: name, signal });
           if (!decision.ok && decision.retryAfterSeconds !== undefined) {
@@ -275,7 +297,9 @@ export async function handleHttpMcpRequest(
       }
       signal.throwIfAborted();
 
-      const server = createAnnecySigMcpServer({ ...cfg, requestSignal: signal }, { transport: "http" });
+      const outputBudget = new AbortController();
+      const toolSignal = AbortSignal.any([signal, outputBudget.signal]);
+      const server = createAnnecySigMcpServer({ ...cfg, requestSignal: toolSignal }, { transport: "http" });
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
@@ -283,7 +307,22 @@ export async function handleHttpMcpRequest(
       });
       transport.onerror = () => logger.error("transport.error");
       const send = transport.send.bind(transport);
-      transport.send = (message, options) => send(publicRpcMessage(message), options);
+      let responseBytes = 0;
+      transport.send = (message, options) => {
+        let safe = publicRpcMessage(message);
+        const bytes = Buffer.byteLength(JSON.stringify(safe));
+        if (outputBudget.signal.aborted || responseBytes + bytes > MAX_RESPONSE_BYTES - RESPONSE_ERROR_RESERVE) {
+          outputBudget.abort();
+          if (!("id" in safe)) return Promise.resolve();
+          safe = {
+            jsonrpc: "2.0", id: safe.id,
+            error: { code: -32000, message: "La réponse cumulée dépasse 8 Mio. Réduisez le volume de la requête." },
+          };
+        } else {
+          responseBytes += bytes;
+        }
+        return send(safe, options);
+      };
       try {
         await server.connect(transport);
         signal.throwIfAborted();

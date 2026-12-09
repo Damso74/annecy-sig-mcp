@@ -24,6 +24,7 @@ import { runCitizenQuery } from "./tools/citizenQuery.js";
 import { tools, type ToolPolicy } from "./tools/catalog.js";
 import { withToolTracing } from "./runtime/logger.js";
 import { SERVER_VERSION } from "./runtime/version.js";
+import { createConcurrencyLimiter } from "./utils/concurrency.js";
 import {
   parseLatLon,
   parseRadiusMeters,
@@ -141,6 +142,7 @@ export function registerAnnecySigTools(
   // Si publicOnly est forcé, on aligne le mode par défaut sur public quoi
   // qu'il arrive — pas de fenêtre d'élévation.
   if (options.publicOnly) options.defaultMode = "public";
+  const limitTools = options.transport === "http" ? createConcurrencyLimiter(4, cfg.requestSignal) : undefined;
 
   const registerTool = <Shape extends z.ZodRawShape>(
     policy: ToolPolicy,
@@ -149,8 +151,9 @@ export function registerAnnecySigTools(
   ) => {
     if (policy.internal && !options.allowInternalTools) return;
     const run = typeof action === "function" ? action : action.run;
-    const callback: ToolAction<Shape> = policy.selfTraced ? run : args =>
+    const traced: ToolAction<Shape> = policy.selfTraced ? run : args =>
       withToolTracing(policy.name, typeof action === "function" ? {} : action.context(args), () => run(args));
+    const callback: ToolAction<Shape> = args => limitTools ? limitTools(() => traced(args)) : traced(args);
     server.registerTool(policy.name, { ...schema, inputSchema: z.object(schema.inputSchema) }, callback);
   };
 
