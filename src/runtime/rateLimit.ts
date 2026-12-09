@@ -48,16 +48,57 @@ export class RateLimitUnavailableError extends Error {
   }
 }
 
-/** Implémentation locale : Map → { count, resetAt }. */
+/** Store local borné ; les buckets expirent aussi en l'absence de trafic. */
 export class InMemoryRateLimitStore implements RateLimitStore {
   private readonly buckets = new Map<string, RateLimitState>();
+  private nextExpiration = Infinity;
+  private expirationTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly maxBuckets = 10_000) {
+    if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1) {
+      throw new RangeError("Le nombre maximal de compteurs doit être un entier positif.");
+    }
+  }
+
+  private scheduleExpiration(now: number): void {
+    clearTimeout(this.expirationTimer);
+    this.expirationTimer = undefined;
+    if (!Number.isFinite(this.nextExpiration)) return;
+    this.expirationTimer = setTimeout(() => {
+      this.expirationTimer = undefined;
+      const currentTime = Date.now();
+      if (currentTime < this.nextExpiration) this.scheduleExpiration(currentTime);
+      else this.purgeExpired(currentTime);
+    }, Math.max(1, this.nextExpiration - now));
+    // La rétention des quotas ne doit pas maintenir le processus local ouvert.
+    this.expirationTimer.unref();
+  }
+
+  private purgeExpired(now: number): void {
+    if (now < this.nextExpiration) return;
+    this.nextExpiration = Infinity;
+    for (const [key, state] of this.buckets) {
+      if (state.resetAt <= now) this.buckets.delete(key);
+      else this.nextExpiration = Math.min(this.nextExpiration, state.resetAt);
+    }
+    this.scheduleExpiration(now);
+  }
 
   async increment(key: string, windowMs: number): Promise<RateLimitState> {
     const now = Date.now();
+    this.purgeExpired(now);
     const existing = this.buckets.get(key);
-    if (!existing || existing.resetAt <= now) {
+    if (!existing) {
+      if (this.buckets.size >= this.maxBuckets) {
+        // Ne pas évincer un quota actif : une nouvelle IP ne réinitialise rien.
+        throw new RateLimitUnavailableError(Math.max(1, Math.ceil((this.nextExpiration - now) / 1_000)));
+      }
       const state: RateLimitState = { count: 1, resetAt: now + windowMs };
       this.buckets.set(key, state);
+      if (state.resetAt < this.nextExpiration) {
+        this.nextExpiration = state.resetAt;
+        this.scheduleExpiration(now);
+      }
       // Snapshot pour éviter qu'un appelant tienne une référence mutable.
       return { count: state.count, resetAt: state.resetAt };
     }
@@ -68,9 +109,15 @@ export class InMemoryRateLimitStore implements RateLimitStore {
   async reset(key?: string): Promise<void> {
     if (key === undefined) {
       this.buckets.clear();
+      this.nextExpiration = Infinity;
+      clearTimeout(this.expirationTimer);
+      this.expirationTimer = undefined;
       return;
     }
-    this.buckets.delete(key);
+    if (this.buckets.delete(key)) {
+      this.nextExpiration = 0;
+      this.purgeExpired(Date.now());
+    }
   }
 
   /** Test-only : taille du store. */
