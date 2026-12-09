@@ -103,7 +103,7 @@ describe("Requêtes de couche", () => {
 describe("Recherche spatiale", () => {
   it.each([true, false])("filtre et trie le voisinage avec ArcGIS disponible=%s", async available => {
     const sample = collection(
-      feature({ OBJECTID: 1 }, point(0.003)), feature({ OBJECTID: 2, NOM: "Station fictive" }, point(0.001)),
+      feature({ OBJECTID: 1 }, point(0.003)), feature({ OBJECTID: 2, TITRE: "Station fictive" }, point(0.001)),
       feature({ OBJECTID: 3 }, point(0.03)), feature({ OBJECTID: 4 }, null),
     );
     const client = useMock({ match: "f=pjson", body: fields("OBJECTID") },

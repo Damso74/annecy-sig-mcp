@@ -58,9 +58,20 @@ export function representativeLatLon(geometry: unknown): LatLon | null {
 export function geometryIsNullOrEmpty(geometry: unknown): boolean {
   if (geometry === null || geometry === undefined) return true;
   if (typeof geometry !== "object") return true;
-  const g = geometry as { type?: string; coordinates?: unknown };
-  if (g.type === "Point" && Array.isArray(g.coordinates)) {
-    return g.coordinates.length < 2;
+  const g = geometry as { type?: string; coordinates?: unknown; geometries?: unknown };
+  if (g.type === "GeometryCollection") {
+    return !Array.isArray(g.geometries) || g.geometries.every(geometryIsNullOrEmpty);
+  }
+  if (g.type === "Point") {
+    return !Array.isArray(g.coordinates) || g.coordinates.length < 2;
+  }
+  if (["MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon"].includes(g.type ?? "")) {
+    return !Array.isArray(g.coordinates) || coordinatesAreEmpty(g.coordinates);
   }
   return false;
+}
+
+/** Les coordonnées peuvent être vides à plusieurs niveaux d'imbrication. */
+function coordinatesAreEmpty(coordinates: unknown[]): boolean {
+  return coordinates.every(value => Array.isArray(value) && coordinatesAreEmpty(value));
 }

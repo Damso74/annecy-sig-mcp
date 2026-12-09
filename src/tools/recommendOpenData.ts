@@ -67,7 +67,10 @@ function registryEntryForRow(row: InventoryLayerRow): LayerRegistryEntry | undef
  * - `blockingReasons` → ajoutés aux `blockingIssues` ;
  * - `publicationReadinessHint` → utilisé comme borne supérieure quand le score serait sinon « publishable_now ».
  */
-export function assessOpenDataCandidate(row: InventoryLayerRow): OpenDataLayerAssessment {
+export function assessOpenDataCandidate(
+  row: InventoryLayerRow,
+  travauxTier: "orange" | "red" = getTravauxOpenDataTier(),
+): OpenDataLayerAssessment {
   const blockingIssues: string[] = [];
   const recommendedFixes: string[] = [];
   const entry = registryEntryForRow(row);
@@ -95,14 +98,13 @@ export function assessOpenDataCandidate(row: InventoryLayerRow): OpenDataLayerAs
 
   if (row.visibility === "internal") {
     if (row.serviceKey === "travaux") {
-      const tr = getTravauxOpenDataTier();
       blockingIssues.push("Données travaux / champs étendus : diffusion grand public à risque.");
       recommendedFixes.push("Filtrage métier, exclusion des pièces jointes, validation juridique.");
-      if (tr === "red") {
+      if (travauxTier === "red") {
         return {
           ...base,
           tier: "red",
-          tierReason: "Travaux classés ROUGE (OPEN_DATA_TRAVAUX_TIER=red) : cadre juridique renforcé requis.",
+          tierReason: "Travaux classés ROUGE (politique travaux : red) : cadre juridique renforcé requis.",
           blockingIssues,
           recommendedFixes,
           publicationReadiness: "do_not_publish",
@@ -351,6 +353,7 @@ export async function runRecommendOpenDataCandidates(
     serviceKeys?: string[];
     targets?: InventoryTarget[];
     fast?: boolean;
+    travauxTier?: "orange" | "red";
   },
 ): Promise<{
   mode: VisibilityMode;
@@ -374,6 +377,7 @@ export async function runRecommendOpenDataCandidates(
     geometryUnknownLayers: { serviceKey: string; layerId: number; layerName: string }[];
   };
 }> {
+  const travauxTier = input.travauxTier ?? getTravauxOpenDataTier();
   const inv = await runInventoryAllLayers(cfg, {
     mode: input.mode,
     sampleLimit: input.sampleLimit ?? 20,
@@ -382,7 +386,7 @@ export async function runRecommendOpenDataCandidates(
     targets: input.targets,
     fast: input.fast,
   });
-  const layerAssessments = inv.layers.map(l => assessOpenDataCandidate(l));
+  const layerAssessments = inv.layers.map(l => assessOpenDataCandidate(l, travauxTier));
   const green: InventoryLayerRow[] = [];
   const orange: InventoryLayerRow[] = [];
   const red: InventoryLayerRow[] = [];

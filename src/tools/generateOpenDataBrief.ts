@@ -90,28 +90,16 @@ export async function runGenerateOpenDataBrief(
   },
 ): Promise<{ format: ReportFormat; structured: OpenDataBriefStructured; body: string; output?: ReportOutput }> {
   const startedAt = Date.now();
-  const prev = process.env.OPEN_DATA_TRAVAUX_TIER;
-  let travauxTierApplied: "orange" | "red" | null = null;
-  if (input.travauxTier) {
-    process.env.OPEN_DATA_TRAVAUX_TIER = input.travauxTier;
-    travauxTierApplied = input.travauxTier;
-  }
-  let rec: Awaited<ReturnType<typeof runRecommendOpenDataCandidates>>;
-  try {
-    rec = await runRecommendOpenDataCandidates(cfg, {
-      mode: input.mode,
-      sampleLimit: input.sampleLimit ?? 20,
-      concurrency: input.concurrency,
-      serviceKeys: input.serviceKeys,
-      targets: input.targets,
-      fast: input.fast,
-    });
-  } finally {
-    if (input.travauxTier !== undefined) {
-      if (prev === undefined) delete process.env.OPEN_DATA_TRAVAUX_TIER;
-      else process.env.OPEN_DATA_TRAVAUX_TIER = prev;
-    }
-  }
+  const travauxTierApplied = input.travauxTier ?? null;
+  const rec = await runRecommendOpenDataCandidates(cfg, {
+    mode: input.mode,
+    sampleLimit: input.sampleLimit ?? 20,
+    concurrency: input.concurrency,
+    serviceKeys: input.serviceKeys,
+    targets: input.targets,
+    fast: input.fast,
+    travauxTier: input.travauxTier,
+  });
 
   const failedN = rec.samplingAudit.failedSampleLayers.length;
   const emptyN = rec.samplingAudit.emptySampleLayers.length;

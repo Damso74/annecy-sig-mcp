@@ -183,10 +183,35 @@ describe("qualité inventaire — ratios de l'échantillon", () => {
     expect(deriveGeometryStatus("ok", [{ geometry: null }, { geometry: { type: "Point", coordinates: [0, 0] } }])).toBe("present");
   });
 
-  // Q-INV-01 : geometryIsNullOrEmpty ne vérifie les coordonnées que pour Point.
-  // Un polygone GeoJSON vide augmente actuellement à tort le score géométrique.
-  it.skip("Q-INV-01 — un polygone vide ne doit pas compter comme géométrie présente", () => {
+  it("Q-INV-01 — un polygone vide ne doit pas compter comme géométrie présente", () => {
     expect(deriveGeometryStatus("ok", [{ geometry: { type: "Polygon", coordinates: [] } }])).toBe("missing");
+  });
+
+  it.each([
+    { type: "Point", coordinates: [] },
+    { type: "MultiPoint", coordinates: [] },
+    { type: "LineString", coordinates: [] },
+    { type: "MultiLineString", coordinates: [] },
+    { type: "Polygon", coordinates: [[]] },
+    { type: "MultiPolygon", coordinates: [] },
+    { type: "MultiPolygon", coordinates: [[[]]] },
+    { type: "GeometryCollection", geometries: [] },
+    { type: "GeometryCollection", geometries: [{ type: "Polygon", coordinates: [[]] }] },
+  ])("Q-INV-01 — la géométrie vide $type ne compte pas comme présente", geometry => {
+    expect(deriveGeometryStatus("ok", [{ geometry }])).toBe("missing");
+  });
+
+  it.each([
+    { type: "Point", coordinates: [0, 0] },
+    { type: "MultiPoint", coordinates: [[0, 0]] },
+    { type: "LineString", coordinates: [[0, 0], [1, 1]] },
+    { type: "MultiLineString", coordinates: [[], [[0, 0], [1, 1]]] },
+    { type: "Polygon", coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] },
+    { type: "MultiPolygon", coordinates: [[], [[[0, 0], [1, 0], [1, 1], [0, 0]]]] },
+    { type: "GeometryCollection", geometries: [{ type: "Point", coordinates: [0, 0] }] },
+    { x: 0, y: 0 },
+  ])("Q-INV-01 — conserve une géométrie non vide %#", geometry => {
+    expect(deriveGeometryStatus("ok", [{ geometry }])).toBe("present");
   });
 });
 

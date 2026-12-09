@@ -55,6 +55,7 @@ function parseQueryBody(body: unknown, format: "geojson" | "json"): ParsedQueryR
     if (fc.type === "FeatureCollection" && Array.isArray(fc.features)) {
       return {
         formatUsed: "geojson",
+        rawExceeded: fc.exceededTransferLimit === true,
         features: fc.features.map(f => ({
           geometry: f.geometry,
           properties: f.properties ?? {},
@@ -157,7 +158,7 @@ export async function countLayerRequest(
   const url = layerQueryUrl(cfg.annecySigBaseUrl, servicePath, layerId, params, "json");
   const body = (await arcgisGet(url, cfg)) as { count?: number } | null;
   assertNoArcgisError(body, "count");
-  if (typeof body?.count !== "number") {
+  if (typeof body?.count !== "number" || !Number.isSafeInteger(body.count) || body.count < 0) {
     throw new AppError("ARCGIS_ERROR", "Réponse count ArcGIS invalide.", {});
   }
   return body.count;

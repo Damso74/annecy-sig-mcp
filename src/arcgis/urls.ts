@@ -10,8 +10,10 @@ export function joinUrl(base: string, ...parts: string[]): string {
 
 export function assertArcgisUrl(baseUrl: string, fullUrl: string, allowedHost: string): void {
   let u: URL;
+  let base: URL;
   try {
     u = new URL(fullUrl);
+    base = new URL(baseUrl);
   } catch {
     throw new AppError("INTERNAL_ERROR", "URL ArcGIS invalide.", {});
   }
@@ -21,7 +23,9 @@ export function assertArcgisUrl(baseUrl: string, fullUrl: string, allowedHost: s
   if (u.protocol !== "https:") {
     throw new AppError("FORBIDDEN", "Seul HTTPS est autorisé pour les appels ArcGIS.", {});
   }
-  if (!fullUrl.startsWith(baseUrl.replace(/\/+$/, ""))) {
+  const basePath = base.pathname.replace(/\/+$/, "");
+  if (u.origin !== base.origin || u.username || u.password ||
+      (u.pathname !== basePath && !u.pathname.startsWith(`${basePath}/`))) {
     throw new AppError("FORBIDDEN", "L'URL ne correspond pas à ANNECY_SIG_BASE_URL.", {});
   }
 }

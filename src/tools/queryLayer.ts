@@ -52,14 +52,14 @@ export function normalizeEquipementFeatureStable(
   geometry: unknown,
   entry: LayerRegistryEntry,
 ): Record<string, unknown> {
-  const p = lowerPropertyKeys(props);
+  const raw = cleanProps(props, entry, mode);
+  const p = mode === "public" ? raw : lowerPropertyKeys(props);
   const id = pickId(p);
   const name =
     (p.denomination as string) ||
     (p.nom as string) ||
     (p.titre as string) ||
     (id !== null ? `${layerName} #${id}` : layerName);
-  const raw = cleanProps(props, entry, mode);
   const base: Record<string, unknown> = {
     id,
     name,
@@ -169,7 +169,7 @@ function shapeFeature(
     return normalizeEquipementFeatureStable(props, mode, entry.layerName, geometry, entry);
   }
   if (entry.serviceKey === "mobilite") {
-    return normalizeMobiliteFeature(props, geometry);
+    return normalizeMobiliteFeature(mode === "public" ? cleanProps(props, entry, mode) : props, geometry);
   }
   if (entry.serviceKey === "travaux") {
     return normalizeTravauxFeature(props, geometry, mode === "internal");

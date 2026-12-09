@@ -7,7 +7,7 @@ import { runCitizenQuery } from "../src/tools/citizenQuery.js";
 import { runCountLayer } from "../src/tools/countLayer.js";
 import { runDescribeLayer } from "../src/tools/describeLayer.js";
 import { runListLayers } from "../src/tools/listLayers.js";
-import { runQueryLayer } from "../src/tools/queryLayer.js";
+import { runQueryLayer, runSearchNearby } from "../src/tools/queryLayer.js";
 import { AppError } from "../src/utils/errors.js";
 import { installMockArcgisClient, type FixtureMatcher } from "./helpers/mockArcgisClient.js";
 
@@ -77,18 +77,47 @@ describe("Qualité — query_layer : filtres compilés et frontières locales", 
     expect(client.calls()[0]).not.toContain("/query");
   });
 
-  // Q-PROJECTION : le normaliseur lit encore les champs bruts hors outFields.
-  it.skip("Q-PROJECTION — écarte un téléphone hors allowlist renvoyé en surplus par ArcGIS", async () => {
+  it.each(["query_layer", "search_nearby"] as const)("Q-PROJECTION — %s écarte un téléphone hors allowlist renvoyé en surplus par ArcGIS", async tool => {
     expect(getLayerEntry("equipements", 9)!.publicFields).not.toContain("telephone");
     useFixture({ match: "/query", body: {
       type: "FeatureCollection",
-      features: [{ type: "Feature", geometry: null, properties: {
-        OBJECTID: 1, TELEPHONE: "MARQUEUR_CONTACT_FICTIF_HORS_REGISTRE",
+      features: [{ type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: {
+        OBJECTID: 1, ADRESSE: "Adresse fictive autorisée", TELEPHONE: "MARQUEUR_CONTACT_FICTIF_HORS_REGISTRE",
+        DENOMINATION: "MARQUEUR_NOM_FICTIF_HORS_REGISTRE",
       } }],
     } });
-    const result = await runQueryLayer(config, { ...equipment, layerId: 9 });
-    expect(result.features[0]?.phone).toBeNull();
-    expect(JSON.stringify(result.features)).not.toContain("MARQUEUR_CONTACT_FICTIF_HORS_REGISTRE");
+    const input = { ...equipment, layerId: 9 };
+    const result = tool === "query_layer"
+      ? await runQueryLayer(config, input)
+      : await runSearchNearby(config, { ...input, lat: 0, lon: 0, radiusMeters: 500 });
+    expect(result.features).toHaveLength(1);
+    expect(result.features[0]).toMatchObject({ id: 1, address: "Adresse fictive autorisée", phone: null });
+    expect(JSON.stringify(result.features)).not.toContain("MARQUEUR_");
+  });
+
+  it("Q-PROJECTION — conserve un téléphone explicitement autorisé pour la couche", async () => {
+    expect(getLayerEntry("equipements", 5)!.publicFields).toContain("telephone");
+    useFixture({ match: "/query", body: {
+      type: "FeatureCollection",
+      features: [{ type: "Feature", geometry: null, properties: {
+        OBJECTID: 1, TELEPHONE: "CONTACT_FICTIF_AUTORISE",
+      } }],
+    } });
+    const result = await runQueryLayer(config, equipment);
+    expect(result.features[0]?.phone).toBe("CONTACT_FICTIF_AUTORISE");
+  });
+
+  it("Q-PROJECTION — écarte un nom hors allowlist de la projection mobilité publique", async () => {
+    expect(getLayerEntry("mobilite", 10)!.publicFields).not.toContain("nom");
+    useFixture({ match: "/query", body: {
+      type: "FeatureCollection",
+      features: [{ type: "Feature", geometry: null, properties: {
+        OBJECTID: 1, NOM: "MARQUEUR_NOM_FICTIF_HORS_REGISTRE", TITRE: "Station fictive autorisée",
+      } }],
+    } });
+    const result = await runQueryLayer(config, { serviceKey: "mobilite", layerId: 10, mode: "public" });
+    expect(result.features[0]?.name).toBe("Station fictive autorisée");
+    expect(JSON.stringify(result.features)).not.toContain("MARQUEUR_");
   });
 });
 
@@ -102,6 +131,11 @@ describe("Qualité — count_layer : comptage minimal et erreurs", () => {
     expect(request.get("returnCountOnly")).toBe("true");
     expect(request.get("returnGeometry")).toBe("false");
     expect(request.has("outFields")).toBe(false);
+  });
+
+  it("accepte un comptage entier positif", async () => {
+    useFixture({ match: "/query", body: { count: 42 } });
+    await expect(runCountLayer(config, equipment)).resolves.toMatchObject({ count: 42 });
   });
 
   it("ne demande aucun comptage quand la valeur est incompatible avec le type du champ", async () => {
@@ -119,9 +153,7 @@ describe("Qualité — count_layer : comptage minimal et erreurs", () => {
     expect(client.callCount()).toBe(1);
   });
 
-  // Q-COUNT : countLayerRequest ne vérifie actuellement que typeof === "number".
-  // Conserver ces attentes en skip jusqu'à correction de production autorisée.
-  it.skip.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])("Q-COUNT — refuse un comptage hors domaine : %s", async count => {
+  it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])("Q-COUNT — refuse un comptage hors domaine : %s", async count => {
     useFixture({ match: "/query", body: { count } });
     await expect(runCountLayer(config, equipment)).rejects.toMatchObject({ code: "ARCGIS_ERROR" });
   });

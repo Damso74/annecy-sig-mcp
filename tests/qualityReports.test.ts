@@ -173,30 +173,41 @@ describe("qualité — brief open data", () => {
     expect(result.structured.samplingReliabilityNote).toContain("Note de fiabilité synthétique.");
   });
 
-  it("restaure le niveau travaux préexistant après une erreur de recommandation", async () => {
+  it("conserve le niveau travaux préexistant pendant et après une erreur de recommandation", async () => {
     vi.stubEnv("OPEN_DATA_TRAVAUX_TIER", "orange");
     const failure = new Error("Échec simulé de recommandation");
-    vi.mocked(runRecommendOpenDataCandidates).mockImplementation(async () => {
-      expect(process.env.OPEN_DATA_TRAVAUX_TIER).toBe("red");
+    vi.mocked(runRecommendOpenDataCandidates).mockImplementation(async (_cfg, input) => {
+      expect(input.travauxTier).toBe("red");
+      expect(process.env.OPEN_DATA_TRAVAUX_TIER).toBe("orange");
       throw failure;
     });
     await expect(runGenerateOpenDataBrief(cfg, { mode: "internal", format: "json", travauxTier: "red" })).rejects.toBe(failure);
     expect(process.env.OPEN_DATA_TRAVAUX_TIER).toBe("orange");
   });
 
-  // Q-R01 : mutation globale autour d’un await (generateOpenDataBrief.ts:93-112).
-  // Deux requêtes imbriquées terminant dans cet ordre laissent le niveau de la première en mémoire.
-  it.skip("Q-R01 — restaure le niveau travaux initial après deux briefs concurrents", async () => {
+  it("Q-R01 — isole les classements de deux briefs concurrents sans modifier l’environnement", async () => {
     vi.stubEnv("OPEN_DATA_TRAVAUX_TIER", undefined);
-    const first = deferred<Recommendation>();
-    const second = deferred<Recommendation>();
-    vi.mocked(runRecommendOpenDataCandidates).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const actual = await vi.importActual<typeof import("../src/tools/recommendOpenData.js")>("../src/tools/recommendOpenData.js");
+    vi.mocked(runRecommendOpenDataCandidates).mockImplementation(actual.runRecommendOpenDataCandidates);
+    const first = deferred<InventoryRunResult>();
+    const second = deferred<InventoryRunResult>();
+    vi.mocked(runInventoryAllLayers).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const travaux = inventory([row({ serviceKey: "travaux", layerId: 3, visibility: "internal" })]);
+    travaux.mode = "internal";
     const firstBrief = runGenerateOpenDataBrief(cfg, { mode: "internal", format: "json", travauxTier: "red" });
     const secondBrief = runGenerateOpenDataBrief(cfg, { mode: "internal", format: "json", travauxTier: "orange" });
-    first.resolve(recommendation());
-    await firstBrief;
-    second.resolve(recommendation());
-    await secondBrief;
+    expect(process.env.OPEN_DATA_TRAVAUX_TIER).toBeUndefined();
+    first.resolve(structuredClone(travaux));
+    const red = await firstBrief;
+    expect(red.structured.red).toMatchObject([{ serviceKey: "travaux", layerId: 3 }]);
+    expect(red.structured.orange).toEqual([]);
+    expect(red.structured.travauxTierApplied).toBe("red");
+    expect(process.env.OPEN_DATA_TRAVAUX_TIER).toBeUndefined();
+    second.resolve(structuredClone(travaux));
+    const orange = await secondBrief;
+    expect(orange.structured.orange).toMatchObject([{ serviceKey: "travaux", layerId: 3 }]);
+    expect(orange.structured.red).toEqual([]);
+    expect(orange.structured.travauxTierApplied).toBe("orange");
     expect(process.env.OPEN_DATA_TRAVAUX_TIER).toBeUndefined();
   });
 });

@@ -36,6 +36,8 @@ describe("Qualité — frontières URL et configuration", () => {
     "https://portailsig.annecy.fr.example.test/server/rest/services/layer",
     "https://example.test/server/rest/services/layer",
     "https://portailsig.annecy.fr/server/rest/private/layer",
+    "https://portailsig.annecy.fr:8443/server/rest/services/layer",
+    "https://test@portailsig.annecy.fr/server/rest/services/layer",
   ])("refuse une URL en dehors du périmètre : %s", url => {
     expect(() => assertArcgisUrl(base, url, cfg.allowedHost)).toThrow(expect.objectContaining({ code: "FORBIDDEN" }));
   });
@@ -49,12 +51,18 @@ describe("Qualité — frontières URL et configuration", () => {
     });
   });
 
-  it.skip("Q-01 : refuse un chemin dont seul le préfixe textuel ressemble à la base autorisée", () => {
+  it("Q-01 : refuse un chemin dont seul le préfixe textuel ressemble à la base autorisée", () => {
     expect(() => assertArcgisUrl(base, `${base}-hors-perimetre/layer`, cfg.allowedHost))
       .toThrow(expect.objectContaining({ code: "FORBIDDEN" }));
   });
 
-  it.skip("Q-02 : borne la limite par défaut après normalisation d’un maximum négatif", () => {
+  it.each([base, `${base}?f=pjson`, `${base}/`, `${base}/layer?f=pjson`])(
+    "Q-01 : accepte la base exacte ou ses descendants avec une base terminée par un slash : %s", url => {
+      expect(() => assertArcgisUrl(`${base}/`, url, cfg.allowedHost)).not.toThrow();
+    },
+  );
+
+  it("Q-02 : borne la limite par défaut après normalisation d’un maximum négatif", () => {
     vi.stubEnv("DEFAULT_RESULT_LIMIT", "100");
     vi.stubEnv("MAX_RESULT_LIMIT", "-2");
     expect(loadConfig()).toMatchObject({ defaultResultLimit: 1, maxResultLimit: 1 });
@@ -85,9 +93,17 @@ describe("Qualité — réponses ArcGIS dégradées", () => {
     expect(mock.client.callCount()).toBe(1);
   });
 
-  it.skip("Q-03 : conserve l’indicateur de troncature aussi pour une FeatureCollection GeoJSON", async () => {
+  it("Q-03 : conserve l’indicateur de troncature aussi pour une FeatureCollection GeoJSON", async () => {
     const mock = installMockArcgisClient([{ match: "/query", body: loadFixture("../quality/arcgis-boundary-response") }]);
     restore = mock.restore;
     await expect(queryLayerRequest(params, cfg)).resolves.toMatchObject({ rawExceeded: true });
+  });
+
+  it.each([undefined, false, "true"])("Q-03 : ne signale pas de troncature sans booléen true : %s", async exceededTransferLimit => {
+    const mock = installMockArcgisClient([{
+      match: "/query", body: { type: "FeatureCollection", features: [], exceededTransferLimit },
+    }]);
+    restore = mock.restore;
+    await expect(queryLayerRequest(params, cfg)).resolves.toMatchObject({ rawExceeded: false });
   });
 });

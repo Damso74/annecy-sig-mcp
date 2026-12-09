@@ -121,7 +121,7 @@ export function loadConfig(): AppConfig {
     );
   }
   const defaultResultLimit = readEnvInt("DEFAULT_RESULT_LIMIT", 100);
-  const maxResultLimit = readEnvInt("MAX_RESULT_LIMIT", 1000);
+  const maxResultLimit = Math.max(readEnvInt("MAX_RESULT_LIMIT", 1000), 1);
   const arcgisTimeoutMs = readEnvInt("ARCGIS_TIMEOUT_MS", 10_000);
   const arcgisCacheTtlMs = readEnvInt("ARCGIS_CACHE_TTL_MS", 5 * 60_000);
   const arcgisMetadataCacheTtlMs = readEnvInt("ARCGIS_METADATA_CACHE_TTL_MS", 30 * 60_000);
@@ -132,7 +132,7 @@ export function loadConfig(): AppConfig {
   return {
     annecySigBaseUrl,
     defaultResultLimit: Math.min(Math.max(defaultResultLimit, 1), maxResultLimit),
-    maxResultLimit: Math.max(maxResultLimit, 1),
+    maxResultLimit,
     defaultMode: readEnvMode("DEFAULT_MODE", "public"),
     arcgisTimeoutMs: Math.max(arcgisTimeoutMs, 500),
     arcgisMaxResponseBytes: Math.min(32 * 1024 * 1024, Math.max(1, readEnvInt("ARCGIS_MAX_RESPONSE_BYTES", 8 * 1024 * 1024))),
