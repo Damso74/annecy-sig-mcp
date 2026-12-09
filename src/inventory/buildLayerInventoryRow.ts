@@ -212,7 +212,7 @@ export async function buildInventoryLayerRow(
     if (!overlapLayerQueries) await countPromise;
     const [count, sample] = await Promise.all([
       countPromise,
-      fetchInventorySampleWithFallbacks(cfg, entry, effectiveSampleLimit, fieldValidation),
+      fetchInventorySampleWithFallbacks(cfg, entry, effectiveSampleLimit, fieldValidation, mode),
     ]);
 
     const cleanedRows: Record<string, unknown>[] = [];

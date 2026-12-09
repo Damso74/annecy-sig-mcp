@@ -1,14 +1,16 @@
 import type { AppConfig } from "../config.js";
-import type { LayerRegistryEntry } from "../registry.js";
+import type { LayerRegistryEntry, VisibilityMode } from "../registry.js";
 import { queryLayerRequest, type ParsedQueryResult } from "../arcgis/client.js";
 import { isAppError } from "./errors.js";
 import type { RegistryArcgisFieldValidation } from "./arcgisFieldValidation.js";
+import { getEffectiveFields } from "./validation.js";
 
 export type InventorySampleFallbackUsed = "registry_valid" | "star" | "objectid_only" | "none";
 export type InventorySampleStatus = "ok" | "empty" | "failed";
 
 /**
- * Échantillon ArcGIS pour l’inventaire : champs registre validés, puis fallbacks `*` et `objectIdField`.
+ * Échantillon ArcGIS pour l’inventaire : champs registre validés, puis identifiant autorisé.
+ * Le fallback `*` est réservé au mode interne explicitement demandé.
  * Les fallbacks ne s’enchaînent qu’en cas d’**erreur** de requête ; un résultat vide reste `empty`.
  */
 export async function fetchInventorySampleWithFallbacks(
@@ -16,6 +18,7 @@ export async function fetchInventorySampleWithFallbacks(
   entry: LayerRegistryEntry,
   sampleLimit: number,
   validation: RegistryArcgisFieldValidation,
+  mode: VisibilityMode = "public",
 ): Promise<{
   parsed: ParsedQueryResult | null;
   sampleStatus: InventorySampleStatus;
@@ -33,12 +36,16 @@ export async function fetchInventorySampleWithFallbacks(
 
   type AttemptLabel = Exclude<InventorySampleFallbackUsed, "none">;
   const attempts: { label: AttemptLabel; outFields: string }[] = [];
-  if (validation.validFields.length > 0) {
-    attempts.push({ label: "registry_valid", outFields: validation.validFields.join(",") });
+  const allowedFields = new Set([...getEffectiveFields(entry, mode)].map(field => field.toLowerCase()));
+  const validFields = validation.validFields.filter(field => allowedFields.has(field.toLowerCase()));
+  if (validFields.length > 0) {
+    attempts.push({ label: "registry_valid", outFields: validFields.join(",") });
   }
-  attempts.push({ label: "star", outFields: "*" });
+  if (mode === "internal") {
+    attempts.push({ label: "star", outFields: "*" });
+  }
   const oid = validation.objectIdField;
-  if (oid) {
+  if (oid && allowedFields.has(oid.toLowerCase()) && validFields.join(",") !== oid) {
     attempts.push({ label: "objectid_only", outFields: oid });
   }
 
@@ -72,7 +79,7 @@ export async function fetchInventorySampleWithFallbacks(
     sampleStatus: "failed",
     sampleError:
       lastError ||
-      "Échantillon indisponible après fallbacks (champs registre validés, *, objectIdField) ; comptage / métadonnées seuls.",
+      "Échantillon indisponible après les tentatives autorisées ; comptage / métadonnées seuls.",
     sampleFallbackUsed: "none",
   };
 }
