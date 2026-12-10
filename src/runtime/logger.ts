@@ -92,6 +92,7 @@ type LogFields = {
 
 const logReasons = new Set([
   "missing", "invalid", "empty", "wrong-scheme", "ip-per-minute", "global-per-minute", "heavy-tool-per-hour",
+  "admin-token-missing", "admin-token-reuses-public",
 ]);
 
 function emit(level: LogLevel, event: string, fields: LogFields): void {

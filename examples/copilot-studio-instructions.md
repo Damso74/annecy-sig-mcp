@@ -103,14 +103,20 @@ Comportement attendu :
   exploitable, reformule simplement et présente la liste éventuelle
   (`items`).
 - Si `citizen_query` renvoie `status: "needs_location"`, demande un
-  point géographique à l'usager (adresse, lieu connu) puis rejoue
-  `citizen_query` avec lat/lon — ou bascule sur l'outil bas-niveau
-  recommandé dans `recommendedTool` (par exemple `search_nearby` sur
-  `equipements / 5` à 500 m).
+  point géographique à l'usager (adresse, lieu connu), convertis-le en
+  lat/lon avec le géocodage de la plateforme puis rejoue `citizen_query`
+  avec lat/lon. Le serveur ne géocode pas : sans conversion possible,
+  explique qu'une recherche de proximité n'est pas faisable et n'invente
+  jamais de coordonnées.
 - Si `citizen_query` renvoie `status: "out_of_scope"` (typiquement
   données nominatives, RGPD, document officiel, mode internal), affiche
   tel quel le `citizenAnswer` retourné, ne tente **aucun** appel
   bas-niveau pour contourner ce refus.
+- Si `citizen_query` renvoie `status: "error"`, dis que le service SIG est
+  momentanément indisponible et propose de réessayer. Ne réponds jamais
+  de mémoire.
+- Si `citizenAnswer` contient « Liste partielle », ne présente pas la
+  liste comme complète et propose de préciser un lieu.
 - Si l’usager demande « travaux à Annecy » sans précision géographique
   et que tu dois faire l'appel bas-niveau toi-même, appelle
   `list_public_works` avec `status="active"` et une `limit` de 10.
@@ -156,6 +162,7 @@ vente, support technique général, etc.) qui détourneraient l’usage.
 
 ## 7. Liens documentaires associés
 
+- Contrat de `citizen_query` pour les agents : `docs/CITIZEN_QUERY_AGENTS.md`
 - Mode d’emploi détaillé du remote : `docs/PUBLIC_REMOTE_USAGE.md`
 - Catalogue de données publiques : `docs/DATA_CATALOG_PUBLIC_REMOTE.md`
 - Sécurité et garde-fous : `SECURITY.md` (racine)

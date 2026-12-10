@@ -7,6 +7,18 @@
 > `source.serverVersion` exposé par le serveur reste donc `1.0.0` jusqu'au
 > prochain bump explicite.
 
+### V1.3.1 — diagnostic du jeton admin, guide agents (2026-12-10)
+
+- **`/api/health/internal`** : la cause d'un refus est journalisée
+  (`health.internal.denied`, `reason` : `admin-token-missing`,
+  `admin-token-reuses-public`, `missing`, `invalid`, `empty`, `wrong-scheme`).
+  Le `401` renvoyé au client reste identique, aucune valeur de jeton n'est
+  journalisée. Distingue un `MCP_ADMIN_TOKEN` absent d'un appel sans jeton.
+- **Documentation** : `docs/CITIZEN_QUERY_AGENTS.md` (contrat de
+  `citizen_query`, conduite par statut, interdits, cas de recette) ;
+  instructions Copilot Studio complétées (statut `error`, « Liste
+  partielle », pas de géocodage côté serveur).
+
 ### V1.3 — audit de fiabilisation (2026-12-10)
 
 - **Lots JSON-RPC plafonnés** : au plus 5 appels `tools/call` par requête HTTP
