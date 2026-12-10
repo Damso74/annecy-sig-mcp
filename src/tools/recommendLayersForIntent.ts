@@ -51,6 +51,8 @@ export type RecommendIntentResult = {
  */
 const KEYWORD_BOOSTS: Array<{
   pattern: RegExp;
+  /** Si ce motif matche aussi, le boost est ignoré (ex. « garer mon vélo » ≠ parking voiture). */
+  unless?: RegExp;
   matches: Array<{ serviceKey: string; layerId: number; reason: string; weight?: number }>;
 }> = [
   {
@@ -60,9 +62,13 @@ const KEYWORD_BOOSTS: Array<{
   {
     pattern: /\b(velo|cycle|cyclis|vae|trottinet)/i,
     matches: [
-      { serviceKey: "mobilite", layerId: 10, reason: "intention vélo / stationnement deux-roues" },
+      { serviceKey: "mobilite", layerId: 10, reason: "intention vélo / stationnement deux-roues", weight: 4 },
       { serviceKey: "mobilite", layerId: 3, reason: "stations vélonecy" },
     ],
+  },
+  {
+    pattern: /\b(lou(?:er|e)|location|velonecy|libre[ -]service)/i,
+    matches: [{ serviceKey: "mobilite", layerId: 3, reason: "location de vélos (vélonecy)", weight: 2 }],
   },
   {
     pattern: /\b(pmr|handicap|accessib|fauteuil)/i,
@@ -73,6 +79,7 @@ const KEYWORD_BOOSTS: Array<{
   },
   {
     pattern: /\b(parking|park|gar(?:er|age)|stationn|place(?:r)?(?:s)?[ -]?(?:de )?stationnement)/i,
+    unless: /\b(velo|cycle|cyclis|vae|trottinet)/i,
     matches: [
       { serviceKey: "mobilite", layerId: 16, reason: "Annecy Parking" },
       { serviceKey: "mobilite", layerId: 2, reason: "parkings relais" },
@@ -157,6 +164,7 @@ function scoreLayer(
     // Motifs testés sur le texte normalisé : « électrique » doit déclencher
     // le motif `electriqu` (l'accent empêchait le match).
     if (!boost.pattern.test(normalizedIntent)) continue;
+    if (boost.unless?.test(normalizedIntent)) continue;
     for (const m of boost.matches) {
       if (m.serviceKey === entry.serviceKey && m.layerId === entry.layerId) {
         score += m.weight ?? 3;

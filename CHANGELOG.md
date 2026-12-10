@@ -22,13 +22,15 @@
   atteint, avertissement explicite pour les horaires / tarifs / disponibilités.
 - **Routeur d'intention** : mots outils français ignorés (« les », « qui »,
   « annecy »…), motifs métier testés sur le texte sans accents (« électrique »),
-  motif véhicule électrique resserré (« événement », « je veux » ne matchent plus).
+  motif véhicule électrique resserré (« événement », « je veux » ne matchent plus),
+  « garer mon vélo » ne remonte plus les parkings voiture/moto (stationnement
+  vélos en tête, vélonecy pour « louer un vélo »).
 - **`search_nearby`** : repli sans filtre spatial seulement si ArcGIS refuse
   explicitement la requête ; timeout, panne réseau ou 5xx sont propagés (pas
   de seconde requête large vers un portail déjà en difficulté).
 - **En-têtes** : `cache-control: no-store` sur toutes les réponses `/api/mcp` ;
   `x-frame-options: DENY` et `frame-ancestors 'none'` sur `/api/*` (vercel.json).
-- **Tests** : `tests/v1.3.auditFiabilisation.test.ts` (25 tests, réponses
+- **Tests** : `tests/v1.3.auditFiabilisation.test.ts` (29 tests, réponses
   ArcGIS enregistrées, client mock strict, aucun appel réseau).
 
 ### V1.2.1 — patch routing `citizen_query` (2026-05-05)

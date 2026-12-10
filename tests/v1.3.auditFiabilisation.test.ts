@@ -68,6 +68,18 @@ describe("Routeur d'intention : mots outils et accents", () => {
     expect(r.recommendations[0]).toMatchObject({ serviceKey: "mobilite", layerId: 9 });
   });
 
+  it.each([
+    ["où garer mon vélo", "mobilite/10"],
+    ["stationnement vélo", "mobilite/10"],
+    ["louer un vélo", "mobilite/3"],
+    ["garer ma voiture", "mobilite/2"],
+  ])("« %s » → %s en tête (pas de parking voiture pour un vélo)", (q, expected) => {
+    const r = runRecommendLayersForIntent(cfg, { intent: q, mode: "public" });
+    const keys = r.recommendations.map(x => `${x.serviceKey}/${x.layerId}`);
+    expect(keys[0]).toBe(expected);
+    if (q.includes("vélo")) expect(keys).not.toContain("mobilite/7");
+  });
+
   it("« événement » ou « je veux » ne déclenchent plus le motif véhicule électrique", () => {
     for (const q of ["un événement ce week-end", "je veux aller au cinéma"]) {
       const r = runRecommendLayersForIntent(cfg, { intent: q, mode: "public" });
