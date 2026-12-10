@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 400,
+    "message": "Invalid or missing input parameters.",
+    "details": ["Requested layer not found."]
+  }
+}

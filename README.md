@@ -179,6 +179,66 @@ exécute l'outil sous-jacent (`search_nearby`, `list_public_works`, etc.).
   public d'Annecy, à vérifier via les canaux officiels pour une démarche
   administrative. »*
 
+#### Mode d'emploi
+
+**Entrées**
+
+| Paramètre | Obligatoire | Rôle |
+| --- | --- | --- |
+| `query` | oui | Question de l'usager, en français libre (2 caractères minimum). |
+| `lat`, `lon` | non | Point WGS84 de référence. Les deux sont nécessaires ; l'un sans l'autre est ignoré. |
+| `radiusMeters` | non | Rayon de recherche autour du point (défaut 1000 m, plafonné par `MAX_SEARCH_RADIUS_METERS`). |
+| `limit` | non | Nombre maximal de résultats (défaut 10 autour d'un point, 25 sinon ; maximum 50). Quand le plafond est atteint, la réponse indique « Liste partielle ». |
+
+Il n'y a **pas de paramètre `mode`** : l'outil force le mode public, même sur
+un serveur stdio configuré en `internal`. Les champs internes d'une couche ne
+sont ni demandés à ArcGIS ni restitués.
+
+**Exemple d'appel**
+
+```json
+{
+  "name": "citizen_query",
+  "arguments": { "query": "toilettes publiques près d'ici", "lat": 45.8992, "lon": 6.1289 }
+}
+```
+
+**Réponse** : un objet JSON avec `status`, `citizenAnswer` (texte prêt à
+relayer), `items` (libellé, adresse, distance, géométrie), `limitations`,
+`recommendedTool` / `recommendedArguments` (traçabilité) et
+`source.mode = "public"`.
+
+| `status` | Situation | Ce que l'assistant doit faire |
+| --- | --- | --- |
+| `answered` | Une couche publique a été interrogée. `items` peut être vide (« Aucun résultat à proximité », « Aucun élément trouvé »). | Relayer `citizenAnswer` et les éléments tels quels, avec le disclaimer. Ne rien compléter. |
+| `needs_location` | La question vise un lieu proche mais aucun point exploitable n'a été fourni. | Demander à l'usager une adresse, un quartier ou sa position, la convertir en `lat` / `lon` côté application, puis rappeler l'outil. |
+| `out_of_scope` | Question hors des couches publiques (météo, démarches, déchetterie…), trop vague pour désigner une couche avec assurance, ou demande de données personnelles, RH ou de documents opposables. | Orienter vers les canaux officiels de la Ville d'Annecy. Ne pas chercher de réponse ailleurs dans le SIG. |
+| `error` | Couche introuvable, requête refusée ou portail SIG indisponible. | Dire que le service est momentanément indisponible et proposer de réessayer. Ne jamais donner de résultat de mémoire. |
+
+**Ce que l'outil ne fait pas**
+
+- **Pas de géocodage** : une adresse écrite dans la question (« près du 12 rue
+  X ») n'est pas convertie en coordonnées. L'outil répond `needs_location` ;
+  la conversion adresse → `lat` / `lon` revient à l'application appelante.
+- **Une seule couche par question** : pour une question ambiguë (« toilettes
+  ou parking ? »), la couche la mieux classée est interrogée et nommée dans
+  `citizenAnswer`. Pour un autre besoin, reformuler la question.
+- **Pas d'horaires, de disponibilité ou de règle opposable** : même si la
+  couche contient un champ horaire, la réponse ne l'affirme pas. La note
+  correspondante figure dans `limitations`. Si la question porte sur des
+  horaires, des tarifs ou une disponibilité, `citizenAnswer` le rappelle
+  explicitement.
+- **Travaux** : seule la vue citoyenne filtrée est utilisée
+  (`list_public_works`, `search_public_works_nearby`), jamais la couche brute.
+  Sans point de référence, la réponse liste les travaux actifs en général et
+  ne les attribue pas à la rue citée.
+- **Hors Annecy** : autour d'un point éloigné, aucun équipement d'Annecy n'est
+  présenté comme proche ; la réponse est « Aucun résultat à proximité ».
+
+Ces comportements sont couverts par des tests hors réseau
+(`tests/v1.2.citizenQuery.test.ts`, `tests/v1.3.citizenQueryRobustesse.test.ts`),
+qui rejouent des réponses ArcGIS enregistrées dans `tests/fixtures/arcgis/`.
+
 ## 8. Déploiement Vercel (transport HTTP public)
 
 Le repo est prêt pour Vercel sans configuration supplémentaire.
