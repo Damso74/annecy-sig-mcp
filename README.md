@@ -145,6 +145,7 @@ Détail complet, modèle de menace et procédure de divulgation responsable :
 | [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md) | Pré-vol, build/tests, smoke, recette, tag Git |
 | [`examples/cursor-mcp-config.json`](examples/cursor-mcp-config.json) | Config Cursor stdio prête à coller (Windows + macOS/Linux) |
 | [`examples/cursor-mcp-remote-config.json`](examples/cursor-mcp-remote-config.json) | Config Cursor remote HTTPS prête à coller |
+| [`docs/CITIZEN_QUERY_AGENTS.md`](docs/CITIZEN_QUERY_AGENTS.md) | `citizen_query` pour les agents : contrat, conduite par statut, interdits, cas de recette |
 | [`examples/copilot-studio-instructions.md`](examples/copilot-studio-instructions.md) | Instructions Copilot Studio |
 | [`examples/prompts.md`](examples/prompts.md) | Catalogue de prompts (public, internal, chatbot, open data, qualité) |
 | [`CHANGELOG.md`](CHANGELOG.md) | Historique des versions |
@@ -282,6 +283,14 @@ Healthcheck **internal détaillé** (uptime, stats cache, compteurs outils,
 config opérationnelle) : `GET /api/health/internal`, **protégé par Bearer**
 admin dédié (`MCP_ADMIN_TOKEN`). Le périmètre HTTP MCP est toujours public.
 L’option `writeOutput` est réservée au transport stdio.
+
+En cas de `401` sur `/api/health/internal`, la réponse reste volontairement
+générique ; la cause est écrite dans les journaux Vercel (événement
+`health.internal.denied`, champ `reason`) : `admin-token-missing` (variable
+absente du déploiement), `admin-token-reuses-public` (même valeur que
+`MCP_PUBLIC_READ_TOKEN`), `missing` (appel sans en-tête `Authorization`),
+`invalid` ou `wrong-scheme` (mauvais jeton). Aucune valeur de jeton n'est
+journalisée.
 
 ## 8.1 Données et responsabilité
 

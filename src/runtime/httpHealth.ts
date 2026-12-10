@@ -17,7 +17,7 @@
 import { PUBLIC_HTTP_POLICY, type AppConfig } from "../config.js";
 import { SERVER_VERSION } from "./version.js";
 import { getArcgisHttpStats } from "../arcgis/httpClient.js";
-import { getLoggerStats } from "./logger.js";
+import { getLoggerStats, logger } from "./logger.js";
 import { getRateLimitStore, RateLimitUnavailableError, type RateLimitStoreType } from "./rateLimit.js";
 import { checkBearer } from "./httpAuth.js";
 
@@ -67,6 +67,11 @@ function getHealthRateLimitStoreType(remote: AppConfig["remote"]): RateLimitStor
   }
 }
 
+function bearerDenialReason(req: Request, expected: string): string | undefined {
+  const check = checkBearer(req, { expectedToken: expected });
+  return check.ok ? undefined : (check.reason ?? "invalid");
+}
+
 /** Diagnostic détaillé avec authentification admin. */
 export async function handleInternalHealth(
   req: Request,
@@ -74,7 +79,16 @@ export async function handleInternalHealth(
 ): Promise<Response> {
   const cfg = options.cfg;
   const expected = cfg.remote.adminToken;
-  if (!expected || expected === cfg.remote.publicReadToken || !checkBearer(req, { expectedToken: expected }).ok) {
+  // Réponse identique dans tous les cas de refus (aucune indication au client) ;
+  // la cause exacte part uniquement dans les journaux serveur, pour distinguer
+  // un jeton non configuré d'un appel sans jeton ou avec un mauvais jeton.
+  const denialReason = !expected
+    ? "admin-token-missing"
+    : expected === cfg.remote.publicReadToken
+      ? "admin-token-reuses-public"
+      : bearerDenialReason(req, expected);
+  if (denialReason !== undefined) {
+    logger.warn("health.internal.denied", { reason: denialReason });
     return jsonResponse(
       401,
       { status: "error", error: "Authentification requise pour /api/health/internal." },

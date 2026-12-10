@@ -354,6 +354,10 @@ V1.2 ajoute des verrous opérationnels autour du système Bearer existant
   sensibles. L’accès exige `MCP_ADMIN_TOKEN`, avec une valeur distincte de
   `MCP_PUBLIC_READ_TOKEN`. La route répond `401` si l’accès admin est absent,
   invalide ou partagé avec la lecture publique.
+  Le corps du `401` est identique dans tous les cas ; la cause n'est écrite
+  que dans les journaux serveur (`health.internal.denied`, `reason` parmi
+  `admin-token-missing`, `admin-token-reuses-public`, `missing`, `invalid`,
+  `empty`, `wrong-scheme`), sans aucune valeur de jeton.
 
   Aucun secret (token, valeur attendue, env brute) n'est jamais exposé
   dans cette réponse — y compris pas de hash partiel.
