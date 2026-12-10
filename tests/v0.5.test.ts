@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { withOfflineArcgis } from "./helpers/offlineReports.js";
 import { validateSemanticMappings, getSemanticCoverage, resolveSemanticValue } from "../src/utils/semanticMappings.js";
 import { buildInventoryReportStructuredForTest } from "../src/tools/generateInventoryReport.js";
 import type { InventoryLayerRow } from "../src/tools/inventoryAllLayers.js";
@@ -360,20 +361,18 @@ describe("assessChatbotReadiness — semanticMappings (V0.5)", () => {
 });
 
 describe("generate_layer_action_plan (V0.5)", () => {
-  const RUN_NETWORK = process.env.RUN_NETWORK_TESTS === "true";
-
-  it.skipIf(!RUN_NETWORK)(
-    "retourne les sections attendues (réseau)",
+  it(
+    "retourne les sections attendues (réponses enregistrées)",
     async () => {
       const cfg = loadConfig();
-      const r = await runGenerateLayerActionPlan(cfg, {
+      const r = await withOfflineArcgis(() => runGenerateLayerActionPlan(cfg, {
         serviceKey: "equipements",
         layerId: 5,
         mode: "public",
         format: "json",
         sampleLimit: 3,
         writeOutput: false,
-      });
+      }));
       expect(r.structured.executiveSummary.length).toBeGreaterThan(10);
       expect(r.structured.possibleUses.chatbot).toBeTruthy();
       expect(r.structured.recommendedTechnicalActions.length).toBeGreaterThan(0);

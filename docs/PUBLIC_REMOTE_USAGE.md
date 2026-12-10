@@ -24,7 +24,8 @@ agence d’IA tierce) qui souhaite consommer le serveur MCP **distant**
 
 L’endpoint `/api/health` ne fait aucun appel ArcGIS — il sert uniquement à
 vérifier que la function Vercel répond, et à connaître la configuration
-runtime (`publicOnly`, `internalToolsAllowed`, `bearerRequired`).
+runtime publique (`publicOnly`). Les détails (Bearer exigé, outils internal,
+quotas) sont réservés à `/api/health/internal`, protégé par `MCP_ADMIN_TOKEN`.
 
 ```bash
 curl https://mcp.leadalpes.fr/api/health
@@ -33,10 +34,8 @@ curl https://mcp.leadalpes.fr/api/health
 #   "server": "annecy-sig-mcp",
 #   "mode": "public",
 #   "transport": "http",
-#   "serverVersion": "1.0.0-rc.1",
-#   "publicOnly": true,
-#   "internalToolsAllowed": false,
-#   "bearerRequired": true
+#   "serverVersion": "1.0.0",
+#   "publicOnly": true
 # }
 ```
 

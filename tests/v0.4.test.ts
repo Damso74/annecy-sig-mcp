@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { withOfflineArcgis } from "./helpers/offlineReports.js";
 import {
   validateRegistryFieldsAgainstArcGIS,
   resolveArcgisOutFields,
@@ -134,15 +135,15 @@ describe("assessChatbotReadiness (v0.4)", () => {
 });
 
 describe("rapport public — absence de champs sensibles (v0.4)", () => {
-  const RUN_NETWORK = process.env.RUN_NETWORK_TESTS === "true";
-
-  it.skipIf(!RUN_NETWORK)(
-    "generate_inventory_report public ne contient pas les motifs sensibles",
+  it(
+    "generate_inventory_report public ne contient pas les motifs sensibles (réponses enregistrées)",
     async () => {
       const { loadConfig } = await import("../src/config.js");
       const { runGenerateInventoryReport } = await import("../src/tools/generateInventoryReport.js");
       const cfg = loadConfig();
-      const r = await runGenerateInventoryReport(cfg, { mode: "public", sampleLimit: 3, format: "markdown" });
+      const r = await withOfflineArcgis(() =>
+        runGenerateInventoryReport(cfg, { mode: "public", sampleLimit: 3, format: "markdown" }),
+      );
       const b = r.body.toLowerCase();
       for (const needle of [
         "created_user",

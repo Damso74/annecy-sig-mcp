@@ -38,9 +38,9 @@ describe("V1.2 — /api/health public minimal", () => {
     expect(body.status).toBe("ok");
     expect(body.transport).toBe("http");
     expect(body.publicOnly).toBe(true);
-    expect(body.bearerRequired).toBe(false);
     // Champs interdits côté public.
     for (const k of [
+      "bearerRequired",
       "uptimeMs",
       "runtime",
       "internalToolsAllowed",

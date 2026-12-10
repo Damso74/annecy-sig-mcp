@@ -56,8 +56,9 @@ clés dans les payloads (les occurrences en CHANGELOG sont OK).
 À cocher uniquement quand on touche au transport HTTP (`api/`,
 `src/runtime/httpHandler.ts`, `src/runtime/httpAuth.ts`, `vercel.json`) :
 
-- `https://mcp.leadalpes.fr/api/health` → `{ "status": "ok", "publicOnly": true,
-  "internalToolsAllowed": false, "bearerRequired": true }`.
+- `https://mcp.leadalpes.fr/api/health` → `{ "status": "ok", "publicOnly": true, … }`
+  (sans `bearerRequired`) ; `/api/health/internal` avec le jeton admin →
+  `config.internalToolsAllowed: false`, `config.bearerRequired: true`.
 - Brancher Cursor avec `examples/cursor-mcp-remote-config.json` et appeler
   `list_services` mode public → succès.
 - Tenter un outil avec `mode=internal` → refus explicite avec le message

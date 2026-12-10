@@ -39,8 +39,10 @@ function jsonResponse(status: number, body: unknown, extraHeaders: Record<string
  * d'erreur. Si la config échoue, on signale un état dégradé sans rien
  * révéler.
  */
-export function handlePublicHealth(cfg?: AppConfig): Response {
-  const bearerRequired = cfg?.remote.publicReadToken !== undefined;
+export function handlePublicHealth(_cfg?: AppConfig): Response {
+  // `bearerRequired` n'est plus exposé ici : inutile aux sondes de
+  // disponibilité, il renseignait un tiers sur l'activation de l'auth. Il
+  // reste dans `/api/health/internal` (config.bearerRequired).
   return jsonResponse(200, {
     status: "ok",
     server: "annecy-sig-mcp",
@@ -48,7 +50,6 @@ export function handlePublicHealth(cfg?: AppConfig): Response {
     serverVersion: SERVER_VERSION,
     mode: "public" as const,
     publicOnly: PUBLIC_HTTP_POLICY.publicOnly,
-    bearerRequired,
   });
 }
 

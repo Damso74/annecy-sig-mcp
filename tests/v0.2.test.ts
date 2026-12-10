@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { withOfflineArcgis } from "./helpers/offlineReports.js";
 import { loadConfig } from "../src/config.js";
 import { runGenerateInventoryReport } from "../src/tools/generateInventoryReport.js";
 import { runGenerateOpenDataBrief } from "../src/tools/generateOpenDataBrief.js";
@@ -9,14 +10,14 @@ import { validateSemanticMappings, getSemanticCoverage } from "../src/utils/sema
 import { runGenerateInternalDashboardBrief } from "../src/tools/generateInternalDashboardBrief.js";
 import { executiveSummaryHeading } from "../src/utils/reportMarkdown.js";
 
-const RUN_NETWORK = process.env.RUN_NETWORK_TESTS === "true";
-
 describe("generate_inventory_report", () => {
-  it.skipIf(!RUN_NETWORK)(
-    "ne contient pas created_user dans le markdown public",
+  it(
+    "ne contient pas created_user dans le markdown public (réponses enregistrées)",
     async () => {
       const cfg = loadConfig();
-      const r = await runGenerateInventoryReport(cfg, { mode: "public", sampleLimit: 5, format: "markdown" });
+      const r = await withOfflineArcgis(() =>
+        runGenerateInventoryReport(cfg, { mode: "public", sampleLimit: 5, format: "markdown" }),
+      );
       expect(r.body.toLowerCase()).not.toContain("created_user");
       expect(r.body).toContain("Résumé exécutif");
     },
@@ -25,9 +26,9 @@ describe("generate_inventory_report", () => {
 });
 
 describe("generate_open_data_brief", () => {
-  it.skipIf(!RUN_NETWORK)("markdown mentionne les trois familles VERT / ORANGE / ROUGE", async () => {
+  it("markdown mentionne les trois familles VERT / ORANGE / ROUGE (réponses enregistrées)", async () => {
     const cfg = loadConfig();
-    const r = await runGenerateOpenDataBrief(cfg, { mode: "public", format: "markdown" });
+    const r = await withOfflineArcgis(() => runGenerateOpenDataBrief(cfg, { mode: "public", format: "markdown" }));
     expect(r.body).toMatch(/VERT/i);
     expect(r.body).toMatch(/ORANGE/i);
     expect(r.body).toMatch(/ROUGE/i);

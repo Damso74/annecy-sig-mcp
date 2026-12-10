@@ -7,6 +7,18 @@
 > `source.serverVersion` exposé par le serveur reste donc `1.0.0` jusqu'au
 > prochain bump explicite.
 
+### V1.3.2 — tests sans réseau, santé publique réduite (2026-12-10)
+
+- **Tests** : les 5 tests « réseau optionnel » (`RUN_NETWORK_TESTS`) des
+  rapports et de l'inventaire rejouent désormais des réponses ArcGIS
+  enregistrées, avec des champs sensibles fictifs injectés
+  (`tests/helpers/offlineReports.ts`) ; ils tournent à chaque CI.
+- **Garde réseau** : `tests/setup/noNetwork.ts` bloque tout `fetch` hors
+  machine locale pendant les tests, avec un message explicite.
+- **`/api/health`** : `bearerRequired` retiré de la réponse publique (aucun
+  consommateur, renseignait un tiers sur l'activation de l'auth). L'information
+  reste dans `/api/health/internal` (`config.bearerRequired`).
+
 ### V1.3.1 — diagnostic du jeton admin, guide agents (2026-12-10)
 
 - **`/api/health/internal`** : la cause d'un refus est journalisée
