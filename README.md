@@ -188,7 +188,7 @@ exécute l'outil sous-jacent (`search_nearby`, `list_public_works`, etc.).
 | `query` | oui | Question de l'usager, en français libre (2 caractères minimum). |
 | `lat`, `lon` | non | Point WGS84 de référence. Les deux sont nécessaires ; l'un sans l'autre est ignoré. |
 | `radiusMeters` | non | Rayon de recherche autour du point (défaut 1000 m, plafonné par `MAX_SEARCH_RADIUS_METERS`). |
-| `limit` | non | Nombre maximal de résultats (défaut 10 autour d'un point, 25 sinon). |
+| `limit` | non | Nombre maximal de résultats (défaut 10 autour d'un point, 25 sinon ; maximum 50). Quand le plafond est atteint, la réponse indique « Liste partielle ». |
 
 Il n'y a **pas de paramètre `mode`** : l'outil force le mode public, même sur
 un serveur stdio configuré en `internal`. Les champs internes d'une couche ne
@@ -212,7 +212,7 @@ relayer), `items` (libellé, adresse, distance, géométrie), `limitations`,
 | --- | --- | --- |
 | `answered` | Une couche publique a été interrogée. `items` peut être vide (« Aucun résultat à proximité », « Aucun élément trouvé »). | Relayer `citizenAnswer` et les éléments tels quels, avec le disclaimer. Ne rien compléter. |
 | `needs_location` | La question vise un lieu proche mais aucun point exploitable n'a été fourni. | Demander à l'usager une adresse, un quartier ou sa position, la convertir en `lat` / `lon` côté application, puis rappeler l'outil. |
-| `out_of_scope` | Question hors des couches publiques (météo, démarches, déchetterie…) ou demande de données personnelles, RH ou de documents opposables. | Orienter vers les canaux officiels de la Ville d'Annecy. Ne pas chercher de réponse ailleurs dans le SIG. |
+| `out_of_scope` | Question hors des couches publiques (météo, démarches, déchetterie…), trop vague pour désigner une couche avec assurance, ou demande de données personnelles, RH ou de documents opposables. | Orienter vers les canaux officiels de la Ville d'Annecy. Ne pas chercher de réponse ailleurs dans le SIG. |
 | `error` | Couche introuvable, requête refusée ou portail SIG indisponible. | Dire que le service est momentanément indisponible et proposer de réessayer. Ne jamais donner de résultat de mémoire. |
 
 **Ce que l'outil ne fait pas**
@@ -225,7 +225,9 @@ relayer), `items` (libellé, adresse, distance, géométrie), `limitations`,
   `citizenAnswer`. Pour un autre besoin, reformuler la question.
 - **Pas d'horaires, de disponibilité ou de règle opposable** : même si la
   couche contient un champ horaire, la réponse ne l'affirme pas. La note
-  correspondante figure dans `limitations`.
+  correspondante figure dans `limitations`. Si la question porte sur des
+  horaires, des tarifs ou une disponibilité, `citizenAnswer` le rappelle
+  explicitement.
 - **Travaux** : seule la vue citoyenne filtrée est utilisée
   (`list_public_works`, `search_public_works_nearby`), jamais la couche brute.
   Sans point de référence, la réponse liste les travaux actifs en général et
