@@ -7,6 +7,32 @@
 > `source.serverVersion` exposé par le serveur reste donc `1.0.0` jusqu'au
 > prochain bump explicite.
 
+### V1.3 — audit de fiabilisation (2026-12-10)
+
+- **Lots JSON-RPC plafonnés** : au plus 5 appels `tools/call` par requête HTTP
+  (`400`, code `-32600` au-delà). Le SDK acceptait 100 messages par lot, soit
+  100 appels d'outils pour un seul jeton de quota IP.
+- **Quota mémoire borné** : `InMemoryRateLimitStore` purge les fenêtres
+  expirées puis évince en LRU au-delà de 10 000 compteurs (le compteur global
+  actif n'est jamais évincé en premier).
+- **`citizen_query`** : lat/lon validés et rayon plafonné par
+  `MAX_SEARCH_RADIUS_METERS` (comme `search_nearby`), `limit` borné à 50,
+  question tronquée à 500 caractères, seuil de pertinence minimal (un seul mot
+  commun ne suffit plus), mention « liste partielle » quand le plafond est
+  atteint, avertissement explicite pour les horaires / tarifs / disponibilités.
+- **Routeur d'intention** : mots outils français ignorés (« les », « qui »,
+  « annecy »…), motifs métier testés sur le texte sans accents (« électrique »),
+  motif véhicule électrique resserré (« événement », « je veux » ne matchent plus),
+  « garer mon vélo » ne remonte plus les parkings voiture/moto (stationnement
+  vélos en tête, vélonecy pour « louer un vélo »).
+- **`search_nearby`** : repli sans filtre spatial seulement si ArcGIS refuse
+  explicitement la requête ; timeout, panne réseau ou 5xx sont propagés (pas
+  de seconde requête large vers un portail déjà en difficulté).
+- **En-têtes** : `cache-control: no-store` sur toutes les réponses `/api/mcp` ;
+  `x-frame-options: DENY` et `frame-ancestors 'none'` sur `/api/*` (vercel.json).
+- **Tests** : `tests/v1.3.auditFiabilisation.test.ts` (29 tests, réponses
+  ArcGIS enregistrées, client mock strict, aucun appel réseau).
+
 ### V1.2.1 — patch routing `citizen_query` (2026-05-05)
 
 - **Bug fix `citizen_query` — intentions travaux** : les requêtes du type

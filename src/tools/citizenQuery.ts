@@ -26,6 +26,18 @@ import { runRecommendLayersForIntent } from "./recommendLayersForIntent.js";
 import { runQueryLayer, runSearchNearby } from "./queryLayer.js";
 import { runSearchPublicWorksNearby, runListPublicWorks } from "./publicWorks.js";
 import { errorCode, errorMessages } from "../utils/errors.js";
+import { parseLatLon, parseRadiusMeters } from "../utils/validation.js";
+
+/** Longueur maximale d'une question (au-delà, tronquée avant analyse). */
+export const CITIZEN_QUERY_MAX_LENGTH = 500;
+/** Plafond de résultats renvoyés par `citizen_query`. */
+export const CITIZEN_QUERY_MAX_LIMIT = 50;
+/**
+ * Score minimal de pertinence pour exécuter une requête SIG. Un seul mot
+ * commun avec la description d'une couche (score 1) ne suffit pas : on
+ * préfère répondre « hors périmètre » que renvoyer une liste sans rapport.
+ */
+export const CITIZEN_QUERY_MIN_SCORE = 2;
 
 /**
  * Disclaimers récurrents dans la sortie. On les concentre ici pour rester
@@ -36,6 +48,9 @@ const DISCLAIMER =
 
 const NO_INVENTION_NOTE =
   "Cet outil ne renseigne ni les horaires en temps réel, ni la disponibilité, ni les informations réglementaires opposables.";
+
+const REAL_TIME_CAVEAT =
+  "Je ne peux pas garantir les horaires, tarifs ou disponibilités en temps réel : vérifiez auprès de l'équipement ou des canaux officiels de la Ville d'Annecy.";
 
 const NEEDS_LOCATION_HINT =
   "Précisez un lieu (adresse, quartier, point GPS) pour que je puisse chercher les éléments les plus proches.";
@@ -182,6 +197,39 @@ export function isOutOfScopeIntent(query: string): boolean {
   return false;
 }
 
+/**
+ * La question porte-t-elle sur une information que le SIG ne garantit pas
+ * (horaires, ouverture, tarifs, disponibilité, temps réel) ? Dans ce cas on
+ * répond quand même avec les lieux, mais en le disant explicitement.
+ */
+export function asksRealTimeInfo(query: string): boolean {
+  const norm = query
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "");
+  return /(horaire|heure d'ouverture|ouvert|ferme (le|a|aujourd)|tarif|prix|cout|gratuit|disponib|places? libres?|temps reel|en ce moment|maintenant|aujourd'hui)/.test(
+    norm,
+  );
+}
+
+function clampCitizenLimit(limit: number | undefined, fallback: number): number {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) return fallback;
+  return Math.min(Math.max(Math.trunc(limit), 1), CITIZEN_QUERY_MAX_LIMIT);
+}
+
+/**
+ * Valide les coordonnées et plafonne le rayon (MAX_SEARCH_RADIUS_METERS)
+ * avant tout appel ArcGIS. Coordonnées partielles (lat sans lon) : ignorées.
+ */
+function normaliseLocation(cfg: AppConfig, input: CitizenQueryInput): CitizenQueryInput {
+  if (input.lat === undefined || input.lon === undefined) {
+    return { ...input, lat: undefined, lon: undefined, radiusMeters: undefined };
+  }
+  const { lat, lon } = parseLatLon(input.lat, input.lon);
+  const radiusMeters = parseRadiusMeters(input.radiusMeters, 1000, cfg.maxSearchRadiusMeters);
+  return { ...input, lat, lon, radiusMeters };
+}
+
 function buildItem(feature: Record<string, unknown>): CitizenQueryItem {
   const { name, address, commune, distanceMeters, geometry } = feature;
   const addressParts = [address, commune].filter(part => typeof part === "string" && part.trim() !== "");
@@ -264,7 +312,7 @@ export async function runCitizenQuery(
   cfg: AppConfig,
   input: CitizenQueryInput,
 ): Promise<CitizenQueryResult> {
-  const trimmed = input.query.trim();
+  const trimmed = input.query.trim().slice(0, CITIZEN_QUERY_MAX_LENGTH);
   if (trimmed.length < 2) {
     return {
       query: trimmed,
@@ -293,9 +341,17 @@ export async function runCitizenQuery(
 
   // Cas spécial — travaux : on délègue à la vue public-light, pas au router
   // générique (la couche brute n'est jamais publique).
+  // Validation lat/lon + plafond du rayon (erreur VALIDATION_ERROR explicite).
+  input = normaliseLocation(cfg, input);
+  const realTimeCaveat = asksRealTimeInfo(trimmed) ? ` ${REAL_TIME_CAVEAT}` : "";
+
   if (isWorksIntent(trimmed)) {
     try {
-      return await handleWorksIntent(cfg, { ...input, query: trimmed });
+      return await handleWorksIntent(cfg, {
+        ...input,
+        query: trimmed,
+        limit: clampCitizenLimit(input.limit, 10),
+      });
     } catch (e) {
       return {
         query: trimmed,
@@ -321,7 +377,8 @@ export async function runCitizenQuery(
     limit: input.limit,
     maxRecommendations: 1,
   });
-  const top = recommendation.recommendations[0];
+  const candidate = recommendation.recommendations[0];
+  const top = candidate && candidate.score >= CITIZEN_QUERY_MIN_SCORE ? candidate : undefined;
 
   if (!top) {
     return {
@@ -360,7 +417,7 @@ export async function runCitizenQuery(
         lat: input.lat as number,
         lon: input.lon as number,
         radiusMeters: input.radiusMeters ?? 1000,
-        limit: input.limit ?? 10,
+        limit: clampCitizenLimit(input.limit, 10),
         mode: "public",
       });
       const items = out.features.map(buildItem);
@@ -369,7 +426,7 @@ export async function runCitizenQuery(
         status: "answered",
         citizenAnswer:
           items.length > 0
-            ? `J'ai trouvé ${items.length} résultat(s) dans la couche « ${top.layerName} ». ${DISCLAIMER}`
+            ? `J'ai trouvé ${items.length} résultat(s) dans la couche « ${top.layerName} ».${realTimeCaveat} ${DISCLAIMER}`
             : `Aucun résultat à proximité dans la couche « ${top.layerName} ». ${DISCLAIMER}`,
         recommendedTool: "search_nearby",
         recommendedArguments: top.suggestedCall.args,
@@ -379,19 +436,25 @@ export async function runCitizenQuery(
       };
     }
 
+    const limit = clampCitizenLimit(input.limit, 25);
     const out = await runQueryLayer(cfg, {
       serviceKey: top.serviceKey,
       layerId: top.layerId,
-      limit: input.limit ?? 25,
+      limit,
       mode: "public",
     });
     const items = out.features.map(buildItem);
+    // Sans lieu, on renvoie un extrait de la couche : ne jamais laisser croire
+    // à une liste exhaustive quand le plafond est atteint.
+    const partial = items.length >= limit
+      ? " Liste partielle : indiquez un lieu pour cibler les éléments les plus proches."
+      : "";
     return {
       query: trimmed,
       status: "answered",
       citizenAnswer:
         items.length > 0
-          ? `Voici ${items.length} élément(s) dans la couche « ${top.layerName} ». ${DISCLAIMER}`
+          ? `Voici ${items.length} élément(s) dans la couche « ${top.layerName} ».${partial}${realTimeCaveat} ${DISCLAIMER}`
           : `Aucun élément trouvé pour cette question dans la couche « ${top.layerName} ». ${DISCLAIMER}`,
       recommendedTool: "query_layer",
       recommendedArguments: top.suggestedCall.args,

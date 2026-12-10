@@ -112,6 +112,13 @@ function withCorsHeaders(response: Response, cfg: AppConfig, requestOrigin: stri
 }
 
 const MAX_REQUEST_KIB = 256;
+/**
+ * Nombre maximal d'appels `tools/call` dans une seule requête HTTP (lot
+ * JSON-RPC). Le SDK accepte jusqu'à 100 messages par lot : sans ce plafond,
+ * une seule requête (un seul jeton de quota IP) pouvait déclencher 100
+ * appels d'outils, donc des centaines de requêtes vers portailsig.annecy.fr.
+ */
+export const MAX_TOOL_CALLS_PER_REQUEST = 5;
 const MAX_REQUEST_BYTES = MAX_REQUEST_KIB * 1024;
 const invalidJsonMessage = "Le corps de la requête contient du JSON invalide. Vérifiez sa syntaxe.";
 
@@ -157,6 +164,11 @@ async function readJsonBody(req: Request, signal: AbortSignal): Promise<{ body: 
       ? rpcError(413, -32000, `La requête dépasse ${MAX_REQUEST_KIB} Kio. Réduisez sa taille ou envoyez plusieurs requêtes.`)
       : rpcError(400, -32700, invalidJsonMessage) };
   }
+}
+
+function countToolCalls(body: unknown): number {
+  const messages = (Array.isArray(body) ? body : [body]) as Array<{ method?: unknown } | null>;
+  return messages.filter(message => message?.method === "tools/call").length;
 }
 
 function heavyToolCalls(body: unknown): string[] {
@@ -262,6 +274,11 @@ export async function handleHttpMcpRequest(
         if ("error" in parsed) return parsed.error;
         parsedBody = parsed.body;
       }
+      if (countToolCalls(parsedBody) > MAX_TOOL_CALLS_PER_REQUEST) {
+        logger.warn("rate_limit.blocked", { reason: "too-many-tool-calls" });
+        return rpcError(400, -32600,
+          `Une requête ne peut pas contenir plus de ${MAX_TOOL_CALLS_PER_REQUEST} appels d’outils. Envoyez-les séparément.`);
+      }
       const heavyCalls = heavyToolCalls(parsedBody);
       if (heavyCalls.length) setBudget(Math.min(cfg.remote.heavyToolTimeoutMs, cfg.remote.requestTimeoutMs));
       if (store) {
@@ -307,7 +324,10 @@ export async function handleHttpMcpRequest(
       return rpcError(500, -32603, "Erreur interne du serveur MCP HTTP.");
     }
   });
-  return withCorsHeaders(response, cfg, requestOrigin);
+  const withCors = withCorsHeaders(response, cfg, requestOrigin);
+  // Réponses MCP propres à chaque appel : jamais mises en cache (CDN, proxy).
+  if (!withCors.headers.has("cache-control")) withCors.headers.set("cache-control", "no-store");
+  return withCors;
 }
 
 /**

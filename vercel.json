@@ -19,7 +19,9 @@
       "source": "/api/(.*)",
       "headers": [
         { "key": "x-content-type-options", "value": "nosniff" },
-        { "key": "referrer-policy", "value": "no-referrer" }
+        { "key": "referrer-policy", "value": "no-referrer" },
+        { "key": "x-frame-options", "value": "DENY" },
+        { "key": "content-security-policy", "value": "frame-ancestors 'none'" }
       ]
     }
   ]
