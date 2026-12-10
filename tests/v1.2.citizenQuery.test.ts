@@ -5,6 +5,7 @@ import {
   isWorksIntent,
   runCitizenQuery,
 } from "../src/tools/citizenQuery.js";
+import { defaultRegistryMatchers, installMockArcgisClient } from "./helpers/mockArcgisClient.js";
 
 /**
  * Tests offline `citizen_query` — on n'appelle pas ArcGIS : on s'arrête
@@ -76,11 +77,18 @@ describe("V1.2 — runCitizenQuery (offline)", () => {
       "places PMR",
       "comment renouveler ma carte ?",
     ];
-    for (const q of queries) {
-      const r = await runCitizenQuery(cfg, { query: q });
-      const a = r.citizenAnswer.toLowerCase();
-      expect(a).not.toMatch(/\bservicekey\b/);
-      expect(a).not.toMatch(/\blayerid\b/);
+    // Ces questions sans lieu déclenchent un query_layer : réponses ArcGIS
+    // enregistrées (client mock strict), jamais d'appel au portail réel.
+    const { restore } = installMockArcgisClient(defaultRegistryMatchers());
+    try {
+      for (const q of queries) {
+        const r = await runCitizenQuery(cfg, { query: q });
+        const a = r.citizenAnswer.toLowerCase();
+        expect(a).not.toMatch(/\bservicekey\b/);
+        expect(a).not.toMatch(/\blayerid\b/);
+      }
+    } finally {
+      restore();
     }
   });
 });
