@@ -250,9 +250,9 @@ Aucun secret ne doit apparaître dans :
 3. Redéployer (Vercel propage la variable au prochain build).
 4. Mettre à jour les clients (`.cursor/mcp.json` côté usager, secrets CI
    éventuels) avec le nouveau Bearer.
-5. Vérifier l'effet : `curl https://mcp.leadalpes.fr/api/health` doit
-   répondre `bearerRequired: true` ; un appel `/api/mcp` sans Bearer
-   doit renvoyer `401`.
+5. Vérifier l'effet : un appel `/api/mcp` sans Bearer doit renvoyer
+   `401`, et `/api/health/internal` (jeton admin) doit indiquer
+   `config.bearerRequired: true`.
 6. Conserver la trace de la rotation (date + opérateur) dans le ticket
    d'opération interne.
 
@@ -341,12 +341,11 @@ V1.2 ajoute des verrous opérationnels autour du système Bearer existant
     "transport": "http",
     "serverVersion": "1.x.y",
     "mode": "public",
-    "publicOnly": true,
-    "bearerRequired": true
+    "publicOnly": true
   }
   ```
 
-  Plus aucune fuite d'`uptimeMs`, de stats cache ArcGIS, de compteurs
+  Plus aucune fuite d'`uptimeMs`, d'indication sur l'activation du Bearer, de stats cache ArcGIS, de compteurs
   outils ou de message d'erreur.
 
 - `/api/health/internal` (protégé) expose `uptimeMs`, stats cache ArcGIS,

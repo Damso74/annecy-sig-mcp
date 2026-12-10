@@ -277,7 +277,7 @@ Variables d'environnement à configurer dans **Project → Settings → Environm
 Aucun token portail SIG n'est requis (lecture seule).
 
 Healthcheck **public minimal** (sans appel ArcGIS) : `GET /api/health` retourne
-seulement `status`, `serverVersion`, `mode`, `publicOnly`, `bearerRequired`.
+seulement `status`, `server`, `transport`, `serverVersion`, `mode`, `publicOnly`.
 
 Healthcheck **internal détaillé** (uptime, stats cache, compteurs outils,
 config opérationnelle) : `GET /api/health/internal`, **protégé par Bearer**

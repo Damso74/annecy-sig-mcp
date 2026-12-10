@@ -198,19 +198,19 @@ describe("V1.0 — handleHttpHealthRequest", () => {
     expect(body.transport).toBe("http");
     expect(body.server).toBe("annecy-sig-mcp");
     expect(body.publicOnly).toBe(true);
-    expect(body.bearerRequired).toBe(false);
     expect(typeof body.serverVersion).toBe("string");
     // V1.2 — les détails opérationnels passent en /api/health/internal.
-    for (const k of ["uptimeMs", "runtime", "internalToolsAllowed", "rateLimit", "config"]) {
+    for (const k of ["uptimeMs", "runtime", "internalToolsAllowed", "rateLimit", "config", "bearerRequired"]) {
       expect(body[k]).toBeUndefined();
     }
   });
 
-  it("indique bearerRequired=true quand MCP_PUBLIC_READ_TOKEN est défini", async () => {
+  it("n'indique pas publiquement si un Bearer est exigé (MCP_PUBLIC_READ_TOKEN défini ou non)", async () => {
+    const without = (await handleHttpHealthRequest(new Request("http://localhost/api/health")).json()) as Record<string, unknown>;
     process.env.MCP_PUBLIC_READ_TOKEN = SMOKE_TOKEN;
-    const res = handleHttpHealthRequest(new Request("http://localhost/api/health"));
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(body.bearerRequired).toBe(true);
+    const withToken = (await handleHttpHealthRequest(new Request("http://localhost/api/health")).json()) as Record<string, unknown>;
+    expect(withToken.bearerRequired).toBeUndefined();
+    expect(withToken).toEqual(without);
   });
 });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { withOfflineArcgis } from "./helpers/offlineReports.js";
 import { resolveInventoryLayerEntries } from "../src/inventory/inventoryResolution.js";
 import { runInventoryAllLayers } from "../src/tools/inventoryAllLayers.js";
 import { loadConfig } from "../src/config.js";
@@ -47,16 +48,14 @@ describe("V0.7 — schéma source stable", () => {
   });
 });
 
-describe("V0.7 — inventaire (réseau optionnel)", () => {
-  const RUN_NETWORK = process.env.RUN_NETWORK_TESTS === "true";
-
-  it.skipIf(!RUN_NETWORK)("fast=true : requestedSampleLimit vs effectiveSampleLimit + diagnostics source", async () => {
+describe("V0.7 — inventaire (réponses enregistrées)", () => {
+  it("fast=true : requestedSampleLimit vs effectiveSampleLimit + diagnostics source", async () => {
     const cfg = loadConfig();
-    const inv = await runInventoryAllLayers(cfg, {
+    const inv = await withOfflineArcgis(() => runInventoryAllLayers(cfg, {
       mode: "public",
       sampleLimit: 12,
       fast: true,
-    });
+    }));
     expect(inv.requestedSampleLimit).toBe(12);
     expect(inv.effectiveSampleLimit).toBe(1);
     expect(inv.source.execution.requestedSampleLimit).toBe(12);

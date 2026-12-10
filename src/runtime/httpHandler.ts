@@ -334,7 +334,7 @@ export async function handleHttpMcpRequest(
  * Handler `/api/health` — diagnostic léger, payload minimal public.
  *
  * Retourne uniquement `status`, `server`, `transport`, `serverVersion`,
- * `mode`, `publicOnly`, `bearerRequired`. Pas d'uptime, pas de stats — voir
+ * `mode`, `publicOnly`. Pas d'uptime, pas de stats — voir
  * `handleInternalHealthRequest` pour le diagnostic complet.
  */
 export function handleHttpHealthRequest(

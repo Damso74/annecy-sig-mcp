@@ -5,6 +5,8 @@ export default defineConfig({
     globals: false,
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    // Aucun appel réseau sortant pendant les tests (voir tests/setup/noNetwork.ts).
+    setupFiles: ["./tests/setup/noNetwork.ts"],
     coverage: {
       provider: "v8",
       reporter: ["text-summary", "html", "json-summary"],
