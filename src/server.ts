@@ -600,7 +600,7 @@ export function registerAnnecySigTools(
         lat: z.number().optional().describe("Latitude WGS84 (optionnelle)."),
         lon: z.number().optional().describe("Longitude WGS84 (optionnelle)."),
         radiusMeters: z.number().optional().describe("Rayon en mètres si lat/lon fournis (défaut 1000, plafonné par MAX_SEARCH_RADIUS_METERS)."),
-        limit: z.number().int().optional().describe("Plafond résultats (défaut 10)."),
+        limit: z.number().int().optional().describe("Plafond résultats (défaut 10 près d’un lieu, 25 sinon ; maximum 50)."),
       },
     },
     {
