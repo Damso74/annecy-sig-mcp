@@ -54,7 +54,7 @@ const KEYWORD_BOOSTS: Array<{
   matches: Array<{ serviceKey: string; layerId: number; reason: string; weight?: number }>;
 }> = [
   {
-    pattern: /\b(borne|recharg|electriqu|ve(?:hicul)?|ev|voiture[ -]?electriqu)/i,
+    pattern: /\b(borne|recharg|electriqu|irve|ev\b|ve\b)/i,
     matches: [{ serviceKey: "mobilite", layerId: 9, reason: "intention véhicule électrique" }],
   },
   {
@@ -99,7 +99,7 @@ const KEYWORD_BOOSTS: Array<{
     matches: [{ serviceKey: "equipements", layerId: 9, reason: "équipements sport" }],
   },
   {
-    pattern: /\b(travau|chantier|voirie|deviation|arret(?:é| de) voirie)/i,
+    pattern: /\b(travau|chantier|voirie|deviation|arret(?:e| de) voirie)/i,
     matches: [{ serviceKey: "travaux", layerId: 3, reason: "couche travaux internes" }],
   },
 ];
@@ -112,8 +112,25 @@ function normalize(s: string): string {
     .replace(/[^a-z0-9\s]/g, " ");
 }
 
+/**
+ * Mots outils français (déjà normalisés sans accents) ignorés au scoring :
+ * sans ce filtre, « les », « qui » ou « pour » (et « annecy », présent partout)
+ * suffisaient à faire remonter
+ * une couche (« Qui est le maire ? » → couche Administration).
+ */
+const STOP_WORDS = new Set([
+  "les", "des", "une", "uns", "aux", "par", "pour", "dans", "sur", "sous", "avec", "sans", "chez",
+  "qui", "que", "quoi", "dont", "est", "sont", "etre", "ete", "ont", "avoir", "fait", "faire",
+  "quel", "quels", "quelle", "quelles", "comment", "combien", "pourquoi", "quand", "ou",
+  "mon", "mes", "ton", "tes", "son", "ses", "notre", "nos", "votre", "vos", "leur", "leurs",
+  "cette", "ces", "cet", "celui", "celle", "ceux", "tout", "tous", "toute", "toutes",
+  "plus", "moins", "tres", "bien", "peut", "peux", "veux", "voudrais", "faut", "ici",
+  "cherche", "chercher", "trouver", "trouve", "savoir", "connaitre", "donner", "liste",
+  "annecy", "ville", "the", "and", "for", "with", "where",
+]);
+
 function tokenize(s: string): string[] {
-  return normalize(s).split(/\s+/).filter(t => t.length >= 3);
+  return normalize(s).split(/\s+/).filter(t => t.length >= 3 && !STOP_WORDS.has(t));
 }
 
 function scoreLayer(
@@ -124,6 +141,7 @@ function scoreLayer(
   let score = 0;
   const reasons: string[] = [];
 
+  const normalizedIntent = normalize(intent);
   const haystack = normalize(
     `${entry.layerName} ${entry.description} ${entry.useCases.join(" ")} ${entry.serviceKey}`,
   );
@@ -136,7 +154,9 @@ function scoreLayer(
   }
 
   for (const boost of KEYWORD_BOOSTS) {
-    if (!boost.pattern.test(intent)) continue;
+    // Motifs testés sur le texte normalisé : « électrique » doit déclencher
+    // le motif `electriqu` (l'accent empêchait le match).
+    if (!boost.pattern.test(normalizedIntent)) continue;
     for (const m of boost.matches) {
       if (m.serviceKey === entry.serviceKey && m.layerId === entry.layerId) {
         score += m.weight ?? 3;

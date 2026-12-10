@@ -48,13 +48,35 @@ export class RateLimitUnavailableError extends Error {
   }
 }
 
+/**
+ * Nombre maximal de compteurs conservés en mémoire. Au-delà, les fenêtres
+ * expirées sont purgées, puis les plus anciennes entrées si nécessaire :
+ * sans borne, une rotation d'IP (ou d'en-tête `x-forwarded-for` hors Vercel)
+ * faisait croître la Map indéfiniment.
+ */
+export const IN_MEMORY_RATE_LIMIT_MAX_KEYS = 10_000;
+
 /** Implémentation locale : Map → { count, resetAt }. */
 export class InMemoryRateLimitStore implements RateLimitStore {
   private readonly buckets = new Map<string, RateLimitState>();
 
+  constructor(private readonly maxKeys = IN_MEMORY_RATE_LIMIT_MAX_KEYS) {}
+
+  private prune(now: number): void {
+    for (const [key, state] of this.buckets) {
+      if (state.resetAt <= now) this.buckets.delete(key);
+    }
+    // Toujours plein : on retire les entrées les moins récemment utilisées.
+    for (const key of this.buckets.keys()) {
+      if (this.buckets.size < this.maxKeys) break;
+      this.buckets.delete(key);
+    }
+  }
+
   async increment(key: string, windowMs: number): Promise<RateLimitState> {
     const now = Date.now();
     const existing = this.buckets.get(key);
+    if (!existing && this.buckets.size >= this.maxKeys) this.prune(now);
     if (!existing || existing.resetAt <= now) {
       const state: RateLimitState = { count: 1, resetAt: now + windowMs };
       this.buckets.set(key, state);
@@ -62,6 +84,9 @@ export class InMemoryRateLimitStore implements RateLimitStore {
       return { count: state.count, resetAt: state.resetAt };
     }
     existing.count += 1;
+    // Ordre LRU : un compteur actif (ex. `mcp:global`) n'est jamais le premier évincé.
+    this.buckets.delete(key);
+    this.buckets.set(key, existing);
     return { count: existing.count, resetAt: existing.resetAt };
   }
 
