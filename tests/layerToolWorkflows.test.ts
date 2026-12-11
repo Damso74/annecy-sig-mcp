@@ -62,6 +62,20 @@ describe("Diagnostics de qualité", () => {
 });
 
 describe("Requêtes de couche", () => {
+  it("réserve le titre interne d’une administration au mode internal même si ArcGIS le renvoie en public", async () => {
+    const admin = { serviceKey: "equipements", layerId: 0 };
+    useMock(
+      { match: "f=pjson", body: fields("OBJECTID", "TITRE", "ADRESSE") },
+      { match: "/query", body: collection(feature({ OBJECTID: 7, TITRE: "Titre interne fictif", ADRESSE: "Rue fictive" })) },
+    );
+    const publicResult = await runQueryLayer(config, { ...admin, mode: "public" });
+    expect(publicResult.features[0]).toMatchObject({ name: "Administration #7", address: "Rue fictive" });
+    expect(JSON.stringify(publicResult)).not.toContain("Titre interne fictif");
+
+    const internal = await runQueryLayer(config, { ...admin, mode: "internal" });
+    expect(internal.features[0]).toMatchObject({ name: "Titre interne fictif", rawPropertiesInternal: { titre: "Titre interne fictif" } });
+  });
+
   it("conserve pagination et avertissements lors du repli GeoJSON vers Esri JSON", async () => {
     const client = useMock(
       { match: "f=pjson", body: fields("OBJECTID") },
@@ -103,10 +117,10 @@ describe("Requêtes de couche", () => {
 describe("Recherche spatiale", () => {
   it.each([true, false])("filtre et trie le voisinage avec ArcGIS disponible=%s", async available => {
     const sample = collection(
-      feature({ OBJECTID: 1 }, point(0.003)), feature({ OBJECTID: 2, NOM: "Station fictive" }, point(0.001)),
+      feature({ OBJECTID: 1 }, point(0.003)), feature({ OBJECTID: 2, NOM: "Hors registre", TITRE: "Station fictive" }, point(0.001)),
       feature({ OBJECTID: 3 }, point(0.03)), feature({ OBJECTID: 4 }, null),
     );
-    const client = useMock({ match: "f=pjson", body: fields("OBJECTID") },
+    const client = useMock({ match: "f=pjson", body: fields("OBJECTID", "TITRE") },
       { match: url => new URL(url).searchParams.has("geometry"), body: available ? sample : { error: { code: 400 } } },
       { match: "/query", body: sample },
     );

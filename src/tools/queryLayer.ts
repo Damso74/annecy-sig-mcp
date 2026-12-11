@@ -53,14 +53,15 @@ export function normalizeEquipementFeatureStable(
   geometry: unknown,
   entry: LayerRegistryEntry,
 ): Record<string, unknown> {
-  const p = lowerPropertyKeys(props);
+  // ArcGIS peut renvoyer plus que les outFields demandés. Filtrer avant
+  // de choisir un libellé, notamment « titre » réservé à la DSI en couche 0.
+  const p = mode === "public" ? cleanProps(props, entry, mode) : lowerPropertyKeys(props);
   const id = pickId(p);
   const name =
     (p.denomination as string) ||
     (p.nom as string) ||
     (p.titre as string) ||
     (id !== null ? `${layerName} #${id}` : layerName);
-  const raw = cleanProps(props, entry, mode);
   const base: Record<string, unknown> = {
     id,
     name,
@@ -76,7 +77,7 @@ export function normalizeEquipementFeatureStable(
     geometry,
   };
   if (mode === "internal") {
-    base.rawPropertiesInternal = raw;
+    base.rawPropertiesInternal = cleanProps(props, entry, mode);
   }
   return base;
 }
@@ -170,7 +171,7 @@ function shapeFeature(
     return normalizeEquipementFeatureStable(props, mode, entry.layerName, geometry, entry);
   }
   if (entry.serviceKey === "mobilite") {
-    return normalizeMobiliteFeature(props, geometry);
+    return normalizeMobiliteFeature(mode === "public" ? cleanProps(props, entry, mode) : props, geometry);
   }
   if (entry.serviceKey === "travaux") {
     return normalizeTravauxFeature(props, geometry, mode === "internal");
