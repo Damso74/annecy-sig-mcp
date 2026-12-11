@@ -115,6 +115,16 @@ describe("Requêtes de couche", () => {
 });
 
 describe("Recherche spatiale", () => {
+  it.each([403, 429, 499, 503])("propage le code ArcGIS %i sans élargir la recherche", async code => {
+    const client = useMock(
+      { match: "f=pjson", body: fields("OBJECTID") },
+      { match: "/query", body: { error: { code } } },
+    );
+    await expect(runSearchNearby(config, { ...mobility, lat: 0, lon: 0, radiusMeters: 500 }))
+      .rejects.toMatchObject({ code: "ARCGIS_ERROR", details: { code } });
+    expect(client.calls().filter(url => url.includes("/query"))).toHaveLength(1);
+  });
+
   it.each([true, false])("filtre et trie le voisinage avec ArcGIS disponible=%s", async available => {
     const sample = collection(
       feature({ OBJECTID: 1 }, point(0.003)), feature({ OBJECTID: 2, NOM: "Hors registre", TITRE: "Station fictive" }, point(0.001)),

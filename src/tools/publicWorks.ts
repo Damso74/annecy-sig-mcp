@@ -1,6 +1,6 @@
 import type { AppConfig } from "../config.js";
 import { AppError, isAppError } from "../utils/errors.js";
-import { queryLayerRequest } from "../arcgis/client.js";
+import { isSpatialRejection, queryLayerRequest } from "../arcgis/client.js";
 import { lowerPropertyKeys } from "../utils/properties.js";
 import { timestampMsToIsoString } from "../utils/dates.js";
 import {
@@ -540,7 +540,8 @@ export async function runSearchPublicWorksNearby(
       units: "esriSRUnit_Meter",
     });
   } catch (e) {
-    if (e instanceof AppError && e.code === "FORBIDDEN") throw e;
+    cfg.requestSignal?.throwIfAborted();
+    if (!isSpatialRejection(e)) throw e;
     spatialServerFilterUsed = false;
     warnings.push(
       "Filtre spatial ArcGIS indisponible : fallback sur requête large + filtre Haversine côté serveur.",

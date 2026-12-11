@@ -78,6 +78,13 @@ function parseQueryBody(body: unknown, format: "geojson" | "json"): ParsedQueryR
 
 const formatRejectionCodes = new Set([400, 406, 415, 422]);
 
+/** Seul un rejet de paramètres justifie de réessayer sans filtre spatial. */
+export function isSpatialRejection(error: unknown): boolean {
+  if (!(error instanceof AppError) || error.code !== "ARCGIS_ERROR") return false;
+  const rejection = error.details?.status ?? error.details?.code;
+  return rejection === 400 || rejection === 422;
+}
+
 function shouldRetryAsEsriJson(error: unknown): boolean {
   if (!(error instanceof AppError) || error.code !== "ARCGIS_ERROR") return false;
   const { status, code, context } = error.details ?? {};

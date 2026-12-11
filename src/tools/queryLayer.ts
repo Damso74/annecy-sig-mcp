@@ -1,7 +1,7 @@
 import type { AppConfig } from "../config.js";
 import { getLayerEntry } from "../registry.js";
 import type { LayerRegistryEntry, VisibilityMode } from "../registry.js";
-import { queryLayerRequest } from "../arcgis/client.js";
+import { getLayerMetadata, isSpatialRejection, queryLayerRequest } from "../arcgis/client.js";
 import { timestampMsToIsoString } from "../utils/dates.js";
 import { geometryIsNullOrEmpty, representativeLatLon } from "../utils/geometry.js";
 import { haversineMeters } from "../utils/distance.js";
@@ -17,10 +17,8 @@ import {
 } from "../utils/validation.js";
 import { sanitizePublicProperties, stripDangerousKeys } from "../utils/sanitize.js";
 import { lowerPropertyKeys } from "../utils/properties.js";
-import { getLayerMetadata } from "../arcgis/client.js";
 import { resolveArcgisOutFields } from "../utils/arcgisFieldValidation.js";
 import { withToolTracing } from "../runtime/logger.js";
-import { isAppError } from "../utils/errors.js";
 
 function pickId(props: Record<string, unknown>): number | string | null {
   const v = props.objectid ?? props.OBJECTID;
@@ -276,13 +274,6 @@ async function runQueryLayerInner(
   };
 }
 
-function isSpatialRejection(error: unknown): boolean {
-  if (!isAppError(error) || error.code !== "ARCGIS_ERROR") return false;
-  const { status, code } = error.details ?? {};
-  if (typeof code === "number") return true;
-  return typeof status === "number" && status >= 400 && status < 500;
-}
-
 export async function runSearchNearby(
   cfg: AppConfig,
   input: {
@@ -357,9 +348,7 @@ async function runSearchNearbyInner(
       cfg,
     );
   } catch (e: unknown) {
-    // Repli sans filtre spatial uniquement si ArcGIS a explicitement refusé la
-    // requête (erreur ArcGIS ou HTTP 4xx). Timeout, panne réseau ou 5xx : on
-    // propage, pour ne pas doubler la charge sur un portail déjà en difficulté.
+    cfg.requestSignal?.throwIfAborted();
     if (!isSpatialRejection(e)) throw e;
     spatialServerFilterUsed = false;
     fallbackReason = e instanceof Error ? e.message : String(e);
