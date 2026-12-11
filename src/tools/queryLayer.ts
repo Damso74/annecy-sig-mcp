@@ -252,7 +252,8 @@ async function runQueryLayerInner(
   }
 
   let anyNullGeometry = false;
-  const features = parsed.features.map(f => {
+  // Ne pas dépendre du respect de resultRecordCount par le portail.
+  const features = parsed.features.slice(0, limit).map(f => {
     if (geometryIsNullOrEmpty(f.geometry)) anyNullGeometry = true;
     return shapeFeature(entry, input.mode, f.properties, f.geometry);
   });

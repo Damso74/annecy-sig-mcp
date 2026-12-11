@@ -189,7 +189,7 @@ exécute l'outil sous-jacent (`search_nearby`, `list_public_works`, etc.).
 | `query` | oui | Question de l'usager, en français libre (2 caractères minimum). |
 | `lat`, `lon` | non | Point WGS84 de référence. Les deux sont nécessaires ; l'un sans l'autre est ignoré. |
 | `radiusMeters` | non | Rayon de recherche autour du point (défaut 1000 m, plafonné par `MAX_SEARCH_RADIUS_METERS`). |
-| `limit` | non | Nombre maximal de résultats (défaut 10 autour d'un point, 25 sinon ; maximum 50). Quand le plafond est atteint, la réponse indique « Liste partielle ». |
+| `limit` | non | Par défaut, 10 résultats autour d'un point et 25 sinon, travaux compris. Le plafond est de 50 ou de `MAX_RESULT_LIMIT` si celui-ci est inférieur. La réponse indique « Liste partielle » dès que la limite appliquée est atteinte. |
 
 Il n'y a **pas de paramètre `mode`** : l'outil force le mode public, même sur
 un serveur stdio configuré en `internal`. Les champs internes d'une couche ne

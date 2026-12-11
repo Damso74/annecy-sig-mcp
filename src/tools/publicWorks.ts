@@ -467,7 +467,7 @@ export async function runListPublicWorks(
     warnings.push("Réponse Esri JSON normalisée côté serveur.");
   }
 
-  const items = parsed.features.map(f =>
+  const items = parsed.features.slice(0, limit).map(f =>
     normalizePublicWorkFeature({
       properties: f.properties,
       geometry: f.geometry,
