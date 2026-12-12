@@ -115,14 +115,31 @@ describe("Requêtes de couche", () => {
 });
 
 describe("Recherche spatiale", () => {
-  it.each([403, 429, 499, 503])("propage le code ArcGIS %i sans élargir la recherche", async code => {
+  it.each([
+    { code: 403 }, { code: 429 }, { code: 499 }, { code: 500 }, { code: 503 },
+    { code: 500, message: "Invalid token while querying geometry." },
+  ])("propage l’erreur ArcGIS %j sans élargir la recherche", async error => {
     const client = useMock(
       { match: "f=pjson", body: fields("OBJECTID") },
-      { match: "/query", body: { error: { code } } },
+      { match: "/query", body: { error } },
     );
     await expect(runSearchNearby(config, { ...mobility, lat: 0, lon: 0, radiusMeters: 500 }))
-      .rejects.toMatchObject({ code: "ARCGIS_ERROR", details: { code } });
+      .rejects.toMatchObject({ code: "ARCGIS_ERROR", details: { code: error.code } });
     expect(client.calls().filter(url => url.includes("/query"))).toHaveLength(1);
+  });
+
+  it("se replie une seule fois si le corps ArcGIS signale une géométrie invalide avec le code 500", async () => {
+    const error = { code: 500, message: "Failed to execute query.", details: ["Invalid query geometry."] };
+    const client = useMock(
+      { match: "f=pjson", body: fields("OBJECTID") },
+      { match: url => new URL(url).searchParams.has("geometry"), body: { error } },
+      { match: "/query", body: collection(feature({ OBJECTID: 1 }), feature({ OBJECTID: 2 }, point(0.03))) },
+    );
+    const result = await runSearchNearby(config, { ...mobility, lat: 0, lon: 0, radiusMeters: 500 });
+    expect(result).toMatchObject({ spatialServerFilterUsed: false, poolScanned: 2, features: [{ id: 1 }] });
+    expect(result.fallbackReason).toBe("Erreur signalée par ArcGIS.");
+    const queries = client.calls().filter(url => url.includes("/query")).map(url => new URL(url).searchParams);
+    expect(queries.map(q => [q.get("f"), q.has("geometry")])).toEqual([["geojson", true], ["geojson", false]]);
   });
 
   it.each([true, false])("filtre et trie le voisinage avec ArcGIS disponible=%s", async available => {

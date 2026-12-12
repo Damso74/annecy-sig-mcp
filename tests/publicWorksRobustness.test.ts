@@ -37,6 +37,7 @@ it.each([{ date: "illisible" }, { limit: 0 }, { commune: "s".repeat(81) }])(
 it.each([
   new AppError("ARCGIS_ERROR", "Timeout ArcGIS"),
   new AppError("ARCGIS_ERROR", "Quota atteint", { details: { status: 429 } }),
+  new AppError("ARCGIS_ERROR", "ArcGIS HTTP 500", { details: { status: 500 } }),
   new AppError("ARCGIS_ERROR", "Service indisponible", { details: { status: 503 } }),
   new AppError("ARCGIS_ERROR", "Réponse trop volumineuse", { details: { maxBytes: 1024 } }),
 ])("ne relance pas une recherche de travaux plus large après $message", async error => {
@@ -44,6 +45,19 @@ it.each([
   await expect(runSearchPublicWorksNearby(config, { latitude: 0, longitude: 0, date })).rejects.toBe(error);
   expect(client.callCount()).toBe(1);
 });
+
+it.each(["Invalid geometry.", "The geometry is invalid.", "Géométrie non valide."])(
+  "effectue un seul repli pour les travaux après le rejet ArcGIS 500 « %s »", async message => {
+    const client = useMock(
+      { match: url => new URL(url).searchParams.has("geometry"), body: { error: { code: 500, message } } },
+      { match: "/query", body: { type: "FeatureCollection", features: [] } },
+    );
+    const result = await runSearchPublicWorksNearby(config, { latitude: 0, longitude: 0, date });
+    expect(result.warnings.join(" ")).toContain("fallback sur requête large");
+    const queries = client.calls().map(url => new URL(url).searchParams);
+    expect(queries.map(q => [q.get("f"), q.has("geometry")])).toEqual([["geojson", true], ["geojson", false]]);
+  },
+);
 
 it("respecte une annulation entre le rejet du filtre et la requête large", async () => {
   const controller = new AbortController();

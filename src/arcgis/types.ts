@@ -51,5 +51,5 @@ export type EsriQueryFeature = {
 export type EsriQueryResponse = {
   features?: EsriQueryFeature[];
   exceededTransferLimit?: boolean;
-  error?: { code?: number; message?: string };
+  error?: { code?: number; message?: string; details?: string[] };
 };

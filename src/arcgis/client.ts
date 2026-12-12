@@ -20,11 +20,26 @@ async function arcgisGet(url: string, cfg: AppConfig): Promise<unknown> {
   return getArcgisHttpClient().getJson(url, cfg);
 }
 
+function reportsInvalidGeometry(text: unknown): boolean {
+  if (typeof text !== "string") return false;
+  return /\binvalid (?:query |input )?geometry\b/i.test(text)
+    || /\bgeometry(?: parameter)? (?:is )?(?:invalid|not valid)\b/i.test(text)
+    || /\bg[ée]om[ée]trie (?:est )?(?:invalide|non valide)\b/i.test(text);
+}
+
 function assertNoArcgisError(body: unknown, context: string): void {
   if (body && typeof body === "object" && "error" in body) {
-    const code = (body as { error?: { code?: number } }).error?.code;
+    const { code, message, details } = (body.error as EsriQueryResponse["error"]) ?? {};
+    // ArcGIS peut signaler une géométrie invalide par un code 500 dans le JSON.
+    // Ne conserver que le diagnostic, jamais le texte brut du portail.
+    const invalidGeometry = context === "query" && code === 500 &&
+      (reportsInvalidGeometry(message) || (Array.isArray(details) && details.some(reportsInvalidGeometry)));
     throw new AppError("ARCGIS_ERROR", "Erreur signalée par ArcGIS.", {
-      details: { code: Number.isSafeInteger(code) ? code : undefined, context },
+      details: {
+        code: Number.isSafeInteger(code) ? code : undefined,
+        context,
+        ...(invalidGeometry && { invalidGeometry }),
+      },
     });
   }
 }
@@ -81,8 +96,10 @@ const formatRejectionCodes = new Set([400, 406, 415, 422]);
 /** Seul un rejet de paramètres justifie de réessayer sans filtre spatial. */
 export function isSpatialRejection(error: unknown): boolean {
   if (!(error instanceof AppError) || error.code !== "ARCGIS_ERROR") return false;
-  const rejection = error.details?.status ?? error.details?.code;
-  return rejection === 400 || rejection === 422;
+  const { status, code, invalidGeometry } = error.details ?? {};
+  const rejection = status ?? code;
+  if (rejection === 400 || rejection === 422) return true;
+  return status === undefined && code === 500 && invalidGeometry === true;
 }
 
 function shouldRetryAsEsriJson(error: unknown): boolean {
