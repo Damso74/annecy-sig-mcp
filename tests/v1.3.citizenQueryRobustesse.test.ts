@@ -186,6 +186,30 @@ describe("citizen_query — adresse inconnue ou localisation inutilisable", () =
   });
 });
 
+describe("citizen_query — plafonds des réponses publiques", () => {
+  it.each([
+    { query: "Toilettes publiques", tool: "query_layer" },
+    { query: "Travaux", tool: "list_public_works" },
+    { query: "Toilettes publiques", tool: "search_nearby", lat: 45.8992, lon: 6.1289 },
+    { query: "Travaux", tool: "search_public_works_nearby", lat: 45.904, lon: 6.14 },
+  ])("respecte le plafond du serveur et signale la liste partielle avec $tool", async ({ tool, ...input }) => {
+    useArcgis(defaultRegistryMatchers());
+    const result = await runCitizenQuery({ ...cfg, maxResultLimit: 1 }, { ...input, limit: 20 });
+    expect(result).toMatchObject({ status: "answered", recommendedTool: tool, recommendedArguments: { limit: 1 } });
+    expect(result.items).toHaveLength(1);
+    expect(result.citizenAnswer).toContain("Liste partielle");
+  });
+
+  it("annonce les mêmes limites pour les travaux que pour les équipements sans position", async () => {
+    const client = useArcgis(defaultRegistryMatchers());
+    const result = await runCitizenQuery(cfg, { query: "Horaires des travaux" });
+    expect(result.recommendedArguments?.limit).toBe(25);
+    expect(new URL(client.calls()[0]!).searchParams.get("resultRecordCount")).toBe("25");
+    expect(result.citizenAnswer).not.toContain("Liste partielle");
+    expect(result.citizenAnswer).toContain("Je ne peux pas garantir les horaires");
+  });
+});
+
 describe("citizen_query — couche absente ou indisponible", () => {
   it.each([
     ["couche introuvable côté ArcGIS", "error-layer-not-found"],

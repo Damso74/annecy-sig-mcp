@@ -1,7 +1,7 @@
 import type { AppConfig } from "../config.js";
 import { getLayerEntry } from "../registry.js";
 import type { LayerRegistryEntry, VisibilityMode } from "../registry.js";
-import { queryLayerRequest } from "../arcgis/client.js";
+import { getLayerMetadata, isSpatialRejection, queryLayerRequest } from "../arcgis/client.js";
 import { timestampMsToIsoString } from "../utils/dates.js";
 import { geometryIsNullOrEmpty, representativeLatLon } from "../utils/geometry.js";
 import { haversineMeters } from "../utils/distance.js";
@@ -17,10 +17,8 @@ import {
 } from "../utils/validation.js";
 import { sanitizePublicProperties, stripDangerousKeys } from "../utils/sanitize.js";
 import { lowerPropertyKeys } from "../utils/properties.js";
-import { getLayerMetadata } from "../arcgis/client.js";
 import { resolveArcgisOutFields } from "../utils/arcgisFieldValidation.js";
 import { withToolTracing } from "../runtime/logger.js";
-import { isAppError } from "../utils/errors.js";
 
 function pickId(props: Record<string, unknown>): number | string | null {
   const v = props.objectid ?? props.OBJECTID;
@@ -53,14 +51,15 @@ export function normalizeEquipementFeatureStable(
   geometry: unknown,
   entry: LayerRegistryEntry,
 ): Record<string, unknown> {
-  const p = lowerPropertyKeys(props);
+  // ArcGIS peut renvoyer plus que les outFields demandés. Filtrer avant
+  // de choisir un libellé, notamment « titre » réservé à la DSI en couche 0.
+  const p = mode === "public" ? cleanProps(props, entry, mode) : lowerPropertyKeys(props);
   const id = pickId(p);
   const name =
     (p.denomination as string) ||
     (p.nom as string) ||
     (p.titre as string) ||
     (id !== null ? `${layerName} #${id}` : layerName);
-  const raw = cleanProps(props, entry, mode);
   const base: Record<string, unknown> = {
     id,
     name,
@@ -76,7 +75,7 @@ export function normalizeEquipementFeatureStable(
     geometry,
   };
   if (mode === "internal") {
-    base.rawPropertiesInternal = raw;
+    base.rawPropertiesInternal = cleanProps(props, entry, mode);
   }
   return base;
 }
@@ -170,7 +169,7 @@ function shapeFeature(
     return normalizeEquipementFeatureStable(props, mode, entry.layerName, geometry, entry);
   }
   if (entry.serviceKey === "mobilite") {
-    return normalizeMobiliteFeature(props, geometry);
+    return normalizeMobiliteFeature(mode === "public" ? cleanProps(props, entry, mode) : props, geometry);
   }
   if (entry.serviceKey === "travaux") {
     return normalizeTravauxFeature(props, geometry, mode === "internal");
@@ -253,7 +252,8 @@ async function runQueryLayerInner(
   }
 
   let anyNullGeometry = false;
-  const features = parsed.features.map(f => {
+  // Ne pas dépendre du respect de resultRecordCount par le portail.
+  const features = parsed.features.slice(0, limit).map(f => {
     if (geometryIsNullOrEmpty(f.geometry)) anyNullGeometry = true;
     return shapeFeature(entry, input.mode, f.properties, f.geometry);
   });
@@ -273,13 +273,6 @@ async function runQueryLayerInner(
       formatUsed: parsed.formatUsed,
     },
   };
-}
-
-function isSpatialRejection(error: unknown): boolean {
-  if (!isAppError(error) || error.code !== "ARCGIS_ERROR") return false;
-  const { status, code } = error.details ?? {};
-  if (typeof code === "number") return true;
-  return typeof status === "number" && status >= 400 && status < 500;
 }
 
 export async function runSearchNearby(
@@ -356,9 +349,7 @@ async function runSearchNearbyInner(
       cfg,
     );
   } catch (e: unknown) {
-    // Repli sans filtre spatial uniquement si ArcGIS a explicitement refusé la
-    // requête (erreur ArcGIS ou HTTP 4xx). Timeout, panne réseau ou 5xx : on
-    // propage, pour ne pas doubler la charge sur un portail déjà en difficulté.
+    cfg.requestSignal?.throwIfAborted();
     if (!isSpatialRejection(e)) throw e;
     spatialServerFilterUsed = false;
     fallbackReason = e instanceof Error ? e.message : String(e);

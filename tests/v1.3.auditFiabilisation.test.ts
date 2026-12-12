@@ -121,9 +121,11 @@ describe("citizen_query : pas d'invention", () => {
     }
   });
 
-  it("signale une liste partielle quand le plafond est atteint", async () => {
+  it("borne la liste même si ArcGIS ignore le plafond et annonce le nombre rendu", async () => {
     useArcgis(WC_MATCHERS);
     const r = await runCitizenQuery(cfg, { query: "Où sont les toilettes publiques ?", limit: 2 });
+    expect(r.items).toHaveLength(2);
+    expect(r.citizenAnswer).toContain("Voici 2 élément(s)");
     expect(r.citizenAnswer).toContain("Liste partielle");
   });
 
@@ -149,7 +151,9 @@ describe("citizen_query : pas d'invention", () => {
 
   it("plafonne limit avant l'appel ArcGIS", async () => {
     const client = useArcgis(WC_MATCHERS);
-    await runCitizenQuery(cfg, { query: "Où sont les toilettes publiques ?", limit: 10_000 });
+    const r = await runCitizenQuery(cfg, { query: "Où sont les toilettes publiques ?", limit: 10_000 });
+    expect(r.recommendedArguments?.limit).toBe(CITIZEN_QUERY_MAX_LIMIT);
+    expect(r.citizenAnswer).not.toContain("Liste partielle");
     const query = client.calls().find(u => u.includes("/query"))!;
     expect(Number(new URL(query).searchParams.get("resultRecordCount"))).toBe(CITIZEN_QUERY_MAX_LIMIT);
   });

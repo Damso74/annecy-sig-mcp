@@ -217,6 +217,12 @@ function clampCitizenLimit(limit: number | undefined, fallback: number): number 
   return Math.min(Math.max(Math.trunc(limit), 1), CITIZEN_QUERY_MAX_LIMIT);
 }
 
+function answerWithNotices(summary: string, query: string, count: number, limit: number): string {
+  const partial = count >= limit ? " Liste partielle." : "";
+  const caveat = asksRealTimeInfo(query) ? ` ${REAL_TIME_CAVEAT}` : "";
+  return `${summary}${partial}${caveat} ${DISCLAIMER}`;
+}
+
 /**
  * Valide les coordonnées et plafonne le rayon (MAX_SEARCH_RADIUS_METERS)
  * avant tout appel ArcGIS. Coordonnées partielles (lat sans lon) : ignorées.
@@ -247,15 +253,17 @@ function buildItem(feature: Record<string, unknown>): CitizenQueryItem {
  */
 async function handleWorksIntent(
   cfg: AppConfig,
-  input: CitizenQueryInput,
+  input: CitizenQueryInput & { limit: number },
 ): Promise<CitizenQueryResult> {
+  const { query, limit } = input;
   if (typeof input.lat === "number" && typeof input.lon === "number") {
-    const out = await runSearchPublicWorksNearby(cfg, {
+    const args = {
       latitude: input.lat,
       longitude: input.lon,
       radiusMeters: input.radiusMeters,
-      limit: input.limit ?? 10,
-    });
+      limit,
+    };
+    const out = await runSearchPublicWorksNearby(cfg, args);
     const items: CitizenQueryItem[] = out.items.map(it => ({
       label: it.titre_public ?? undefined,
       address: it.secteur_public ?? it.commune_deleguee ?? undefined,
@@ -268,24 +276,21 @@ async function handleWorksIntent(
       // côté API publique. "out_of_scope" est réservé aux demandes hors
       // périmètre (RGPD, données nominatives, etc.).
       status: "answered",
-      citizenAnswer:
+      citizenAnswer: answerWithNotices(
         items.length > 0
-          ? `J'ai trouvé ${items.length} chantier(s) à proximité, vue citoyenne filtrée. ${DISCLAIMER}`
-          : `Aucun chantier connu à cette distance. ${DISCLAIMER}`,
+          ? `J'ai trouvé ${items.length} chantier(s) à proximité, vue citoyenne filtrée.`
+          : "Aucun chantier connu à cette distance.",
+        query, items.length, limit,
+      ),
       recommendedTool: "search_public_works_nearby",
-      recommendedArguments: {
-        latitude: input.lat,
-        longitude: input.lon,
-        radiusMeters: input.radiusMeters ?? 500,
-        limit: input.limit ?? 10,
-      },
+      recommendedArguments: args,
       items,
       limitations: [NO_INVENTION_NOTE, "Vue citoyenne filtrée — pas d'arrêté complet, pas de pièce jointe."],
       source: { type: "annecy_sig_mcp_citizen_router", mode: "public" },
     };
   }
   // Sans coordonnées : on liste les travaux actifs sur le périmètre Annecy.
-  const out = await runListPublicWorks(cfg, { mode: "public", limit: input.limit ?? 10 });
+  const out = await runListPublicWorks(cfg, { mode: "public", limit });
   const items: CitizenQueryItem[] = out.items.map(it => ({
     label: it.titre_public ?? undefined,
     address: it.secteur_public ?? it.commune_deleguee ?? undefined,
@@ -296,12 +301,14 @@ async function handleWorksIntent(
     // Idem branche géolocalisée : demande dans le périmètre, statut
     // "answered" même quand aucun chantier n'est référencé.
     status: "answered",
-    citizenAnswer:
+    citizenAnswer: answerWithNotices(
       items.length > 0
-        ? `Voici les travaux actifs (vue citoyenne filtrée). Pour cibler un quartier précis, indiquez un lieu. ${DISCLAIMER}`
-        : `Aucun chantier actif n'est référencé pour aujourd'hui. ${DISCLAIMER}`,
+        ? "Voici les travaux actifs (vue citoyenne filtrée). Pour cibler un quartier précis, indiquez un lieu."
+        : "Aucun chantier actif n'est référencé pour aujourd'hui.",
+      query, items.length, limit,
+    ),
     recommendedTool: "list_public_works",
-    recommendedArguments: { limit: input.limit ?? 10 },
+    recommendedArguments: { limit },
     items,
     limitations: [NO_INVENTION_NOTE, "Aucune coordonnée fournie : la précision géographique est limitée."],
     source: { type: "annecy_sig_mcp_citizen_router", mode: "public" },
@@ -343,14 +350,15 @@ export async function runCitizenQuery(
   // générique (la couche brute n'est jamais publique).
   // Validation lat/lon + plafond du rayon (erreur VALIDATION_ERROR explicite).
   input = normaliseLocation(cfg, input);
-  const realTimeCaveat = asksRealTimeInfo(trimmed) ? ` ${REAL_TIME_CAVEAT}` : "";
+  const hasLocation = typeof input.lat === "number" && typeof input.lon === "number";
+  const limit = Math.min(cfg.maxResultLimit, clampCitizenLimit(input.limit, hasLocation ? 10 : 25));
 
   if (isWorksIntent(trimmed)) {
     try {
       return await handleWorksIntent(cfg, {
         ...input,
         query: trimmed,
-        limit: clampCitizenLimit(input.limit, 10),
+        limit,
       });
     } catch (e) {
       return {
@@ -374,7 +382,7 @@ export async function runCitizenQuery(
     lat: input.lat,
     lon: input.lon,
     radiusMeters: input.radiusMeters,
-    limit: input.limit,
+    limit,
     maxRecommendations: 1,
   });
   const candidate = recommendation.recommendations[0];
@@ -393,7 +401,6 @@ export async function runCitizenQuery(
     };
   }
 
-  const hasLocation = typeof input.lat === "number" && typeof input.lon === "number";
   const wantsLocation = hasSpatialIntent(trimmed) || top.suggestedCall.tool === "search_nearby";
 
   if (wantsLocation && !hasLocation) {
@@ -417,17 +424,19 @@ export async function runCitizenQuery(
         lat: input.lat as number,
         lon: input.lon as number,
         radiusMeters: input.radiusMeters ?? 1000,
-        limit: clampCitizenLimit(input.limit, 10),
+        limit,
         mode: "public",
       });
       const items = out.features.map(buildItem);
       return {
         query: trimmed,
         status: "answered",
-        citizenAnswer:
+        citizenAnswer: answerWithNotices(
           items.length > 0
-            ? `J'ai trouvé ${items.length} résultat(s) dans la couche « ${top.layerName} ».${realTimeCaveat} ${DISCLAIMER}`
-            : `Aucun résultat à proximité dans la couche « ${top.layerName} ». ${DISCLAIMER}`,
+            ? `J'ai trouvé ${items.length} résultat(s) dans la couche « ${top.layerName} ».`
+            : `Aucun résultat à proximité dans la couche « ${top.layerName} ».`,
+          trimmed, items.length, limit,
+        ),
         recommendedTool: "search_nearby",
         recommendedArguments: top.suggestedCall.args,
         items,
@@ -436,7 +445,6 @@ export async function runCitizenQuery(
       };
     }
 
-    const limit = clampCitizenLimit(input.limit, 25);
     const out = await runQueryLayer(cfg, {
       serviceKey: top.serviceKey,
       layerId: top.layerId,
@@ -444,18 +452,15 @@ export async function runCitizenQuery(
       mode: "public",
     });
     const items = out.features.map(buildItem);
-    // Sans lieu, on renvoie un extrait de la couche : ne jamais laisser croire
-    // à une liste exhaustive quand le plafond est atteint.
-    const partial = items.length >= limit
-      ? " Liste partielle : indiquez un lieu pour cibler les éléments les plus proches."
-      : "";
     return {
       query: trimmed,
       status: "answered",
-      citizenAnswer:
+      citizenAnswer: answerWithNotices(
         items.length > 0
-          ? `Voici ${items.length} élément(s) dans la couche « ${top.layerName} ».${partial}${realTimeCaveat} ${DISCLAIMER}`
-          : `Aucun élément trouvé pour cette question dans la couche « ${top.layerName} ». ${DISCLAIMER}`,
+          ? `Voici ${items.length} élément(s) dans la couche « ${top.layerName} ».`
+          : `Aucun élément trouvé pour cette question dans la couche « ${top.layerName} ».`,
+        trimmed, items.length, limit,
+      ),
       recommendedTool: "query_layer",
       recommendedArguments: top.suggestedCall.args,
       items,

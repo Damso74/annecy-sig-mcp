@@ -31,7 +31,7 @@ l'usager.
 | `query` | Texte de l'usager, sans reformulation ni ajout. 500 caractères au plus (au-delà, l'outil tronque). |
 | `lat`, `lon` | Seulement s'ils viennent de l'usager ou de l'application (géolocalisation, adresse convertie par un service de géocodage). Jamais estimés par le modèle. Toujours ensemble. |
 | `radiusMeters` | Facultatif. Défaut 1000 m, plafonné côté serveur. |
-| `limit` | Facultatif. Défaut 10 autour d'un point, 25 sinon, maximum 50. |
+| `limit` | Facultatif. Par défaut, 10 résultats autour d'un point et 25 sinon, travaux compris. Le maximum est de 50. Si le serveur impose un plafond inférieur, `recommendedArguments.limit` indique la limite appliquée. |
 
 Il n'existe pas d'argument `mode` : l'outil est toujours en mode public.
 

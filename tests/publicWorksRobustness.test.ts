@@ -2,6 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { setArcgisHttpClient } from "../src/arcgis/httpClient.js";
 import { loadConfig } from "../src/config.js";
 import { runListPublicWorks, runSearchPublicWorksNearby } from "../src/tools/publicWorks.js";
+import { AppError } from "../src/utils/errors.js";
 import { createMockArcgisClient, type FixtureMatcher } from "./helpers/mockArcgisClient.js";
 
 const config = loadConfig();
@@ -33,7 +34,48 @@ it.each([{ date: "illisible" }, { limit: 0 }, { commune: "s".repeat(81) }])(
   },
 );
 
-it("effectue le repli spatial sur des chemins Esri et écarte les entités hors rayon", async () => {
+it.each([
+  new AppError("ARCGIS_ERROR", "Timeout ArcGIS"),
+  new AppError("ARCGIS_ERROR", "Quota atteint", { details: { status: 429 } }),
+  new AppError("ARCGIS_ERROR", "ArcGIS HTTP 500", { details: { status: 500 } }),
+  new AppError("ARCGIS_ERROR", "Service indisponible", { details: { status: 503 } }),
+  new AppError("ARCGIS_ERROR", "Réponse trop volumineuse", { details: { maxBytes: 1024 } }),
+])("ne relance pas une recherche de travaux plus large après $message", async error => {
+  const client = useMock({ match: "/query", throwError: error });
+  await expect(runSearchPublicWorksNearby(config, { latitude: 0, longitude: 0, date })).rejects.toBe(error);
+  expect(client.callCount()).toBe(1);
+});
+
+it.each(["Invalid geometry.", "The geometry is invalid.", "Géométrie non valide."])(
+  "effectue un seul repli pour les travaux après le rejet ArcGIS 500 « %s »", async message => {
+    const client = useMock(
+      { match: url => new URL(url).searchParams.has("geometry"), body: { error: { code: 500, message } } },
+      { match: "/query", body: { type: "FeatureCollection", features: [] } },
+    );
+    const result = await runSearchPublicWorksNearby(config, { latitude: 0, longitude: 0, date });
+    expect(result.warnings.join(" ")).toContain("fallback sur requête large");
+    const queries = client.calls().map(url => new URL(url).searchParams);
+    expect(queries.map(q => [q.get("f"), q.has("geometry")])).toEqual([["geojson", true], ["geojson", false]]);
+  },
+);
+
+it("respecte une annulation entre le rejet du filtre et la requête large", async () => {
+  const controller = new AbortController();
+  const reason = new Error("Budget expiré");
+  const client = useMock({
+    match: url => {
+      if (new URL(url).searchParams.get("f") === "json") controller.abort(reason);
+      return true;
+    },
+    body: { error: { code: 400 } },
+  });
+  await expect(runSearchPublicWorksNearby(
+    { ...config, requestSignal: controller.signal }, { latitude: 0, longitude: 0, date },
+  )).rejects.toBe(reason);
+  expect(client.calls().map(url => new URL(url).searchParams.has("geometry"))).toEqual([true, true]);
+});
+
+it.each([400, 422])("après le rejet %i, effectue le repli spatial et écarte les chemins Esri hors rayon", async code => {
   const path = { paths: [[[0, 0], [0.001, 0], [0.002, 0]]] };
   const features = [
     { attributes: { OBJECTID: 1, TITRE: "Chantier de test", ADRESSE: "Secteur fictif" }, geometry: path },
@@ -41,7 +83,7 @@ it("effectue le repli spatial sur des chemins Esri et écarte les entités hors 
     { attributes: { OBJECTID: 3, TITRE: "Hors rayon" }, geometry: { x: 0.04, y: 0 } },
   ];
   const client = useMock(
-    { match: url => new URL(url).searchParams.has("geometry"), body: { error: { code: 400 } } },
+    { match: url => new URL(url).searchParams.has("geometry"), body: { error: { code } } },
     { match: "f=geojson", body: { error: { code: 400 } } },
     { match: "f=json", body: { features } },
   );
