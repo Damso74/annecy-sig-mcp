@@ -62,6 +62,20 @@ describe("Diagnostics de qualité", () => {
 });
 
 describe("Requêtes de couche", () => {
+  it("réserve le titre interne d’une administration au mode internal même si ArcGIS le renvoie en public", async () => {
+    const admin = { serviceKey: "equipements", layerId: 0 };
+    useMock(
+      { match: "f=pjson", body: fields("OBJECTID", "TITRE", "ADRESSE") },
+      { match: "/query", body: collection(feature({ OBJECTID: 7, TITRE: "Titre interne fictif", ADRESSE: "Rue fictive" })) },
+    );
+    const publicResult = await runQueryLayer(config, { ...admin, mode: "public" });
+    expect(publicResult.features[0]).toMatchObject({ name: "Administration #7", address: "Rue fictive" });
+    expect(JSON.stringify(publicResult)).not.toContain("Titre interne fictif");
+
+    const internal = await runQueryLayer(config, { ...admin, mode: "internal" });
+    expect(internal.features[0]).toMatchObject({ name: "Titre interne fictif", rawPropertiesInternal: { titre: "Titre interne fictif" } });
+  });
+
   it("conserve pagination et avertissements lors du repli GeoJSON vers Esri JSON", async () => {
     const client = useMock(
       { match: "f=pjson", body: fields("OBJECTID") },
@@ -101,12 +115,39 @@ describe("Requêtes de couche", () => {
 });
 
 describe("Recherche spatiale", () => {
+  it.each([
+    { code: 403 }, { code: 429 }, { code: 499 }, { code: 500 }, { code: 503 },
+    { code: 500, message: "Invalid token while querying geometry." },
+  ])("propage l’erreur ArcGIS %j sans élargir la recherche", async error => {
+    const client = useMock(
+      { match: "f=pjson", body: fields("OBJECTID") },
+      { match: "/query", body: { error } },
+    );
+    await expect(runSearchNearby(config, { ...mobility, lat: 0, lon: 0, radiusMeters: 500 }))
+      .rejects.toMatchObject({ code: "ARCGIS_ERROR", details: { code: error.code } });
+    expect(client.calls().filter(url => url.includes("/query"))).toHaveLength(1);
+  });
+
+  it("se replie une seule fois si le corps ArcGIS signale une géométrie invalide avec le code 500", async () => {
+    const error = { code: 500, message: "Failed to execute query.", details: ["Invalid query geometry."] };
+    const client = useMock(
+      { match: "f=pjson", body: fields("OBJECTID") },
+      { match: url => new URL(url).searchParams.has("geometry"), body: { error } },
+      { match: "/query", body: collection(feature({ OBJECTID: 1 }), feature({ OBJECTID: 2 }, point(0.03))) },
+    );
+    const result = await runSearchNearby(config, { ...mobility, lat: 0, lon: 0, radiusMeters: 500 });
+    expect(result).toMatchObject({ spatialServerFilterUsed: false, poolScanned: 2, features: [{ id: 1 }] });
+    expect(result.fallbackReason).toBe("Erreur signalée par ArcGIS.");
+    const queries = client.calls().filter(url => url.includes("/query")).map(url => new URL(url).searchParams);
+    expect(queries.map(q => [q.get("f"), q.has("geometry")])).toEqual([["geojson", true], ["geojson", false]]);
+  });
+
   it.each([true, false])("filtre et trie le voisinage avec ArcGIS disponible=%s", async available => {
     const sample = collection(
-      feature({ OBJECTID: 1 }, point(0.003)), feature({ OBJECTID: 2, NOM: "Station fictive" }, point(0.001)),
+      feature({ OBJECTID: 1 }, point(0.003)), feature({ OBJECTID: 2, NOM: "Hors registre", TITRE: "Station fictive" }, point(0.001)),
       feature({ OBJECTID: 3 }, point(0.03)), feature({ OBJECTID: 4 }, null),
     );
-    const client = useMock({ match: "f=pjson", body: fields("OBJECTID") },
+    const client = useMock({ match: "f=pjson", body: fields("OBJECTID", "TITRE") },
       { match: url => new URL(url).searchParams.has("geometry"), body: available ? sample : { error: { code: 400 } } },
       { match: "/query", body: sample },
     );
