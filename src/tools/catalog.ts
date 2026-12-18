@@ -10,6 +10,7 @@ function tool(name: string, { internal = false, heavy = false, selfTraced = fals
 }
 
 export const tools = {
+  mobilite: tool("get_annecy_mobility"),
   listServices: tool("list_services"),
   listLayers: tool("list_layers"),
   describeLayer: tool("describe_layer"),

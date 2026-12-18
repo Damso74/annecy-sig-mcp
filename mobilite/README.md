@@ -1,0 +1,17 @@
+# Annecy Mobilité V8 • 18 décembre 2026
+
+Module indépendant écrit pour annecy-sig-mcp, licence MIT du dépôt. Ne pas copier le code des prototypes AnnecyPark, AnnecyBike ou annecy-en-bus. Aucune base du cabinet à publier.
+
+## Installation locale
+À la racine du dépôt avec Python 3 et Node 24, exécuter `python mobilite/charger.py`, puis `node mobilite/test.mjs`, puis compiler le MCP comme d’habitude. Pour la page partagée, lancer `node mobilite/http.mjs --serve`. Ouvrir http://127.0.0.1:8766/mobilite. Pour Agathe et Passage, acheminer uniquement /mobilite (HEAD, GET et POST JSON) vers ce service avec Host 127.0.0.1:8766 derrière le proxy de confiance de chaque application. Les deux clients masquent le lien en l’absence du marqueur X-Annecy-Mobilite 8. Aucun routage de production inclus. Ne jamais exposer le port de Visites ou les dossiers locaux.
+
+L’outil get_annecy_mobility prend lat, lon, rayon entre 100 et 5 000 mètres et, en option, destination contenant lat et lon. Aucun nom ou numéro de rue envoyé au fournisseur. La vue commune propose des pôles de déplacement. Le plan du cabinet accepte une adresse de départ. Le calcul porte sur les bus directs dans les quatre heures et jusqu’à 14 quais par extrémité. Marche indicative en ligne droite à 75 m/min, sans voirie, dénivelé, correspondance ni garantie d’accessibilité. Les horaires sont en heure locale et peuvent être décalés la nuit du changement d’heure.
+
+## Sources et droits
+- [Grand Annecy, Vélonecy GBFS](https://transport.data.gouv.fr/datasets/stations-velonecy-60-min-gbfs), Licence Ouverte 2.0. Données de Fifteen, consultation à la demande, cache 60 s par processus, horodatage de station contrôlé, chiffres retirés après 180 s ou échec. La page actualise la vue active, réouverture ou actualisation manuelle après une pause.
+- [Ville d’Annecy, parkings en ouvrage](https://www.data.gouv.fr/datasets/lieux-de-stationnement-parkings-couverts-payants-ville-dannecy), Licence Ouverte 2.0, fichier du 27 mai 2026. La capacité ne mesure pas les places libres.
+- [Grand Annecy, réseau SIBRA](https://transport.data.gouv.fr/datasets/offre-de-transports-sibra-a-annecy-gtfs/), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), GTFS du 7 décembre, valide du 4 décembre 2026 au 7 février 2027. Base dérivée sibra.db séparée sous ODbL. La reconstruction est fournie dans charger.py. Conserver les attributions et les obligations de partage de la base adaptée en cas de réutilisation publique. Vérifier la licence, les dates et le calendrier avant toute mise à jour. Le chargeur refuse un calendrier hebdomadaire non vide, car cette version utilise calendar_dates.
+- [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/). Aucun flux autorisé de places libres ou GTFS-RT identifié au contrôle. Aucun scraping de services fermés.
+
+## Raccordements facultatifs
+Seul un exploitant habilité doit installer les données locales complémentaires. Les fichiers places.local.json et passages.local.json restent hors Git. Objet JSON avec source HTTPS, autorisation documentée, date ISO et items. Chaque élément exige une date ISO récente et id. Parking utilise l’identifiant du CSV et libres, entier entre 0 et la capacité. SIBRA utilise la clé de la version locale date/indiceVoyage/sequence et retardSecondes entier entre -1800 et 1800 ou annule. Remapper à chaque import GTFS et retirer les données précédentes. Les fichiers ne dispensent pas de vérifier les droits et n’installent aucun flux. La commande de test suppose une installation sans ces fichiers.

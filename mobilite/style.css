@@ -1,0 +1,8 @@
+.mobilite8{font:15px/1.45 system-ui;color:#102e43;padding:12px 0}
+.mobilite8 label{display:block;margin:6px 0}
+.mobilite8 select,.mobilite8 button{min-height:44px!important;border-radius:12px;padding:10px;font:inherit;border:1px solid #c2d7d4;background:white;color:#123440;max-width:100%}
+.mobilite8>button{background:#006c61;color:white;width:100%;margin:6px 0 12px}
+.mobilite8 h3{margin:18px 0 6px;font-size:16px}
+.mobilite8 .trajet8{display:block;text-align:left;background:#eff7f5;border:0;border-radius:10px;margin:6px 0;padding:10px;width:100%;box-sizing:border-box}
+.mobilite8 span{display:block;font-size:14px;color:#365769}
+.mobilite8 a{font-size:13px;color:#006359}

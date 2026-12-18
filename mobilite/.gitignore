@@ -1,0 +1,4 @@
+*.db
+*.local.json
+parkings.json
+__pycache__/

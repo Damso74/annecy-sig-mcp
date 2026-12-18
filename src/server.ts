@@ -154,6 +154,10 @@ export function registerAnnecySigTools(
     server.registerTool(policy.name, { ...schema, inputSchema: z.object(schema.inputSchema) }, callback);
   };
 
+  registerTool(tools.mobilite,{
+    description:"Mobilité Grand Annecy. Distances à vol d’oiseau, disponibilité Vélonecy, capacités des parkings et horaires SIBRA. Destination facultative pour un trajet direct. Respecter les statuts de fraîcheur.",
+    inputSchema:{lat:z.number().min(45.55).max(46.2),lon:z.number().min(5.7).max(6.65),rayon:z.number().int().min(100).max(5000).optional(),destination:z.object({lat:z.number().min(45.55).max(46.2),lon:z.number().min(5.7).max(6.65)}).optional()}
+  },async a=>jsonOk(await (await import("../mobilite/service.mjs")).mobilite(a)));
   registerTool(
     tools.listServices,
     {
