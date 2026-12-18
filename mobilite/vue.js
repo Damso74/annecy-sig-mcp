@@ -14,6 +14,11 @@ function monterMobilite(zone,origine,_lieux,repere){
  const dest=select('Destination',options)
  const rayon=select('Rayon',['100','300','500','1000','2000','5000'].map(n=>[n+' m']))
  rayon.value='3'
+ const more=html('p',zone)
+ const official=html('a',more,'Places libres et prochains passages ↗')
+ official.href='https://mobilites.grandannecy.fr/carte/all/journeys'
+ official.target='_blank';official.rel='noopener noreferrer'
+ html('small',more,' · Grand Annecy')
  const lancer=html('button',zone,'Actualiser')
  lancer.type='button'
  const out=html('div',zone);out.setAttribute('role','status')

@@ -99,5 +99,5 @@ export async function mobilite(a,{now=Date.now(),gbfs=flux}={}){
  if(!point(a)||b!==undefined&&!point(b)||!Number.isInteger(r)||r<100||r>5000)throw Error('Coordonnées ou rayon hors limites')
  const v=gbfs().then(x=>velos(x,a,r,Math.max(now,x.at||0))).catch(()=>({source:info,etat:'indisponible',items:[]}))
  const safe=f=>{try{return f()}catch{return {etat:'données locales indisponibles',items:[]}}}
- return {date:new Date(now).toISOString(),rayon:r,limites:'Heures de Paris. Marche indicative à 75 m/min à vol d’oiseau, sans routage piéton. Bus directs uniquement, sur 4 h, 14 quais proches par extrémité.',marcheMin:b?marche(distance(a,b)):undefined,parkings:safe(()=>parcs(a,r,now)),bus:safe(()=>bus(a,b,r,now)),velonecy:await v}
+ return {consultationOfficielle:"https://mobilites.grandannecy.fr/carte/all/journeys",date:new Date(now).toISOString(),rayon:r,limites:'Heures de Paris. Marche indicative à 75 m/min à vol d’oiseau, sans routage piéton. Bus directs uniquement, sur 4 h, 14 quais proches par extrémité.',marcheMin:b?marche(distance(a,b)):undefined,parkings:safe(()=>parcs(a,r,now)),bus:safe(()=>bus(a,b,r,now)),velonecy:await v}
 }
