@@ -39,7 +39,7 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "^5.1.2",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.2",
     "vitest": "^5.1.2",
     "zod-to-json-schema": "^3.25.2"
