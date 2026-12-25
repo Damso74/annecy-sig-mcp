@@ -5,7 +5,7 @@ import { installMockArcgisClient } from "./helpers/mockArcgisClient.js";
 import { simulatedPortalMatchers, type SimulatedPortal, type SimulatedRow } from "./helpers/simulatedPortal.js";
 
 /**
- * 39 questions simples d'habitants (travaux, écoles, stationnement,
+ * 40 questions simples d'habitants (travaux, écoles, stationnement,
  * équipements) posées à `citizen_query`. Toutes les réponses du portail SIG
  * sont SIMULÉES : lieux, adresses et dates sont fictifs.
  *
@@ -157,6 +157,11 @@ const ECOLES: Question[] = [
 ];
 
 const STATIONNEMENT: Question[] = [
+  {
+    // Attente d'origine : la seule couche mobilite/16. Tous les parkings publics sont maintenant cherchés.
+    n: 21, q: "Où puis-je me garer ?", defect: "D5", layers: ["mobilite/16", "mobilite/2"],
+    check: hasLabels("Parking public fictif", "Parking relais fictif"),
+  },
   { n: 22, q: "Y a-t-il un parking relais ?", layers: ["mobilite/2"], check: hasLabels("Parking relais fictif") },
   { n: 23, q: "Où garer ma moto ?", layers: ["mobilite/7"], check: hasLabels("Parking moto fictif") },
   { n: 24, q: "Où garer mon vélo près de la gare ?", near: true, layers: ["mobilite/10"], check: hasLabels("Arceaux fictifs") },
@@ -205,7 +210,7 @@ describe.each([
   ["écoles", ECOLES],
   ["stationnement", STATIONNEMENT],
   ["équipements", EQUIPEMENTS],
-])("39 questions d'habitants (portail simulé) : %s", (_theme, questions) => {
+])("40 questions d'habitants (portail simulé) : %s", (_theme, questions) => {
   it.each(questions.map(question => ({ ...question, tag: question.defect ? ` [${question.defect}]` : "" })))(
     "Q$n « $q »$tag",
     async ({ q, near, status = "answered", layers = [], check }) => {

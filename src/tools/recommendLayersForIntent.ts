@@ -20,6 +20,7 @@
  * 100% offline / déterministe.
  */
 import type { AppConfig } from "../config.js";
+import { withoutAccents } from "../utils/typos.js";
 import { LAYER_REGISTRY, type LayerRegistryEntry, type VisibilityMode } from "../registry.js";
 
 export type IntentRecommendation = {
@@ -43,8 +44,18 @@ export type RecommendIntentResult = {
   source: { type: "annecy_sig_mcp_intent_router" };
 };
 
-/** « louer une salle », « location d'une salle » : ce n'est pas une location de vélo. */
-const ROOM_RENTAL = /\b(lou(er|e)|location|reserv\w*)( (d|de|des|la|les|une))* salles?\b/i;
+/** Salle à louer ou salle municipale. « salle de sport » ou « salle de concert » n'en sont pas. */
+const MUNICIPAL_ROOM =
+  /\b(lou(er|e|ez|ent|ons)|location|reserv\w*)( (d|de|des|la|les|une))* salles?\b(?! (de|d) (sport|concert|spectacle|cinema|bain|jeu))|\bsalles? (des fetes|polyvalentes?|municipales?|communales?)\b/i;
+
+/** Voie nommée d'après un lieu : « rue des Écoles » ne parle pas d'écoles. */
+const STREET_NAME = /\b(rue|avenue|boulevard|chemin|impasse|allee|route|quai|ruelle)s? (de la|de l|des|du|de|d) [a-z]+/g;
+
+/** Lieu servant de repère : « des toilettes près de l'école » ne cherche pas une école. */
+const LANDMARK = /\b(pres|proches?|a cote|autour|en face|derriere|devant) (de la|de l|des|du|de|d) [a-z]+/g;
+
+/** Aires de jeux : aucune couche publique ne les décrit. */
+const PLAYGROUND = /\b(aires?|parcs?|terrains?|espaces?) (de|a) jeux?\b|\bbacs? a sable\b/;
 
 /**
  * Mots-clés métier injectés en fallback : étend la couverture du matching
@@ -59,7 +70,8 @@ const KEYWORD_BOOSTS: Array<{
   matches: Array<{ serviceKey: string; layerId: number; reason: string; weight?: number }>;
 }> = [
   {
-    pattern: /\b(borne|recharg|electriqu|irve|ev\b|ve\b)/i,
+    pattern: /\b(borne|recharg|electriqu|irve|ev\b|ve\b|charger (ma|mon|sa|son|une?) (voiture|auto|vehicule))/i,
+    unless: /\b(cartes?|telephones?|portables?|abonnements?|tickets?|compteurs?|factures?|pannes? d|incendie|wifi|tri|arcade)\b/i,
     matches: [{ serviceKey: "mobilite", layerId: 9, reason: "intention véhicule électrique" }],
   },
   {
@@ -70,13 +82,13 @@ const KEYWORD_BOOSTS: Array<{
     ],
   },
   {
-    pattern: /\b(lou(?:er|e)|location|velonecy|libre[ -]service)/i,
-    unless: ROOM_RENTAL,
+    // Louer quoi ? Sans vélo dans la question, ce n'est pas une station de vélos.
+    pattern: /\bvelonecy\b|\blibre service\b|^(?=.*\b(lou(er|e|ez|ent|ons)|location)\b).*\b(velo|cycle|vae\b|trottinet)/i,
     matches: [{ serviceKey: "mobilite", layerId: 3, reason: "location de vélos (vélonecy)", weight: 2 }],
   },
   {
-    pattern: ROOM_RENTAL,
-    matches: [{ serviceKey: "equipements", layerId: 10, reason: "location d'une salle municipale" }],
+    pattern: MUNICIPAL_ROOM,
+    matches: [{ serviceKey: "equipements", layerId: 10, reason: "salle municipale" }],
   },
   {
     pattern: /\b(pmr|handicap|accessib|fauteuil|mobilite reduite)/i,
@@ -86,8 +98,9 @@ const KEYWORD_BOOSTS: Array<{
     ],
   },
   {
-    pattern: /\b(parking|park|gar(?:er|age)|stationn|place(?:r)?(?:s)?[ -]?(?:de )?stationnement)/i,
-    unless: /\b(velo|cycle|cyclis|vae|trottinet)/i,
+    pattern:
+      /\b(parkings?|parcs? relais|p r|garer|gare (ma|mon|sa|son|notre|une?) (voiture|auto|vehicule|moto|scooter|caisse|bagnole)|stationn\w*|(poser|mettre|laisser) (ma|mon|sa|son|notre|une?) (voiture|auto|vehicule|caisse|bagnole))\b/i,
+    unless: /\b(velo|cycle|cyclis|vae|trottinet|pmr|handicap|fauteuil|mobilite reduite)/i,
     matches: [
       { serviceKey: "mobilite", layerId: 16, reason: "Annecy Parking" },
       { serviceKey: "mobilite", layerId: 2, reason: "parkings relais" },
@@ -105,11 +118,15 @@ const KEYWORD_BOOSTS: Array<{
     matches: [{ serviceKey: "equipements", layerId: 4, reason: "cimetières", weight: 1 }],
   },
   {
-    pattern: /\b(toilet|wc|sanitair|urinoir)/i,
+    pattern: /\bvergers?\b/i,
+    matches: [{ serviceKey: "equipements", layerId: 8, reason: "vergers communaux", weight: 2 }],
+  },
+  {
+    pattern: /\b(toilet|wc|sanitair|urinoir|chiottes?\b|pissotiere)/i,
     matches: [{ serviceKey: "equipements", layerId: 5, reason: "WC publics", weight: 4 }],
   },
   {
-    pattern: /\b(ecole|college|scolair|enfan|creche|maternelle|primair)/i,
+    pattern: /\b(ecole|college|scolair|petite enfance|creche|garderie|maternelle|primair)/i,
     matches: [
       { serviceKey: "equipements", layerId: 1, reason: "établissements scolaires" },
       { serviceKey: "equipements", layerId: 2, reason: "accueils petite enfance" },
@@ -120,7 +137,7 @@ const KEYWORD_BOOSTS: Array<{
     matches: [{ serviceKey: "equipements", layerId: 6, reason: "équipements culturels" }],
   },
   {
-    pattern: /\b(sport|gymnase|piscine|stade|terrain)/i,
+    pattern: /\b(sport|gymnase|piscine|stade|terrain|foot|basket|tennis|rugby|handball|volley|skate)/i,
     matches: [{ serviceKey: "equipements", layerId: 9, reason: "équipements sport" }],
   },
   {
@@ -130,11 +147,12 @@ const KEYWORD_BOOSTS: Array<{
 ];
 
 function normalize(s: string): string {
-  return s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9\s]/g, " ");
+  return withoutAccents(s).replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Texte sur lequel chercher une couche : sans nom de voie, repère ni aire de jeux. */
+function normalizeIntent(intent: string): string {
+  return normalize(normalize(intent).replace(STREET_NAME, " ").replace(LANDMARK, " ").replace(PLAYGROUND, " "));
 }
 
 /**
@@ -155,24 +173,30 @@ const STOP_WORDS = new Set([
 ]);
 
 function tokenize(s: string): string[] {
-  return normalize(s).split(/\s+/).filter(t => t.length >= 3 && !STOP_WORDS.has(t));
+  return s.split(" ").filter(t => t.length >= 3 && !STOP_WORDS.has(t));
+}
+
+function singular(word: string): string {
+  return word.replace(/[sx]$/, "");
 }
 
 function scoreLayer(
   entry: LayerRegistryEntry,
-  intent: string,
+  normalizedIntent: string,
   intentTokens: string[],
 ): { score: number; reasons: string[] } {
   let score = 0;
   const reasons: string[] = [];
 
-  const normalizedIntent = normalize(intent);
-  const haystack = normalize(
+  const layerWords = normalize(
     `${entry.layerName} ${entry.description} ${entry.useCases.join(" ")} ${entry.serviceKey}`,
-  );
+  ).split(" ");
 
   for (const tok of intentTokens) {
-    if (haystack.includes(tok)) {
+    // Mot entier au singulier, ou début de mot assez long : « aire » n'est pas dans
+    // « scolaire », ni « parc » dans « parcelles ».
+    const stem = singular(tok);
+    if (layerWords.some(word => singular(word) === stem || (stem.length >= 5 && word.startsWith(stem)))) {
       score += 1;
       reasons.push(`mot-clé « ${tok} » présent dans la couche`);
     }
@@ -251,14 +275,15 @@ export function runRecommendLayersForIntent(
       source: { type: "annecy_sig_mcp_intent_router" },
     };
   }
-  const tokens = tokenize(intent);
+  const normalizedIntent = normalizeIntent(intent);
+  const tokens = tokenize(normalizedIntent);
   const max = Math.min(Math.max(input.maxRecommendations ?? 5, 1), 10);
 
   const scored: IntentRecommendation[] = [];
   for (const entry of LAYER_REGISTRY) {
     if (input.mode === "public" && entry.visibility !== "public") continue;
     if (input.mode === "public" && entry.riskLevel === "red") continue;
-    const { score, reasons } = scoreLayer(entry, intent, tokens);
+    const { score, reasons } = scoreLayer(entry, normalizedIntent, tokens);
     if (score <= 0) continue;
     scored.push({
       serviceKey: entry.serviceKey,

@@ -46,6 +46,20 @@ Relecture contradictoire du même jour (`tests/relectureContradictoire.test.ts`)
   format non ISO (« 02/07/2026 ») est refusé au lieu d'être lu à l'américaine.
 - **Pannes** : la réponse `{ "status": "error" }` n'est plus gardée en cache.
 
+Routage des questions d'habitants (100 questions rejouées) :
+
+- **Parkings** : une question sur les parkings interroge les deux couches
+  publiques (`mobilite/16` et `mobilite/2`), sauf si elle nomme les parkings
+  relais. Une couche en panne rend la réponse « incomplète ».
+- **Hors sujet** : nom de voie (« rue des Écoles »), lieu de repère, aire de
+  jeux, carte de bus ou location sans vélo ne mènent plus à une autre couche.
+- **Refus à tort** : fautes de frappe proches du vocabulaire des couches, mots
+  familiers, vergers, salles des fêtes et « barré » sont reconnus. « celui »
+  n'est plus pris pour un « élu ».
+- **Refus conservés** : élus, agents, données internes, documents officiels ;
+  élections et convoyeurs de fonds sont maintenant refusés explicitement.
+- **Critères non filtrés** : saison, mois, gratuité et disponibilité signalés.
+
 ### V1.3.2 — tests sans réseau, santé publique réduite (2026-12-10)
 
 - **Tests** : les 5 tests « réseau optionnel » (`RUN_NETWORK_TESTS`) des

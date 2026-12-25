@@ -46,7 +46,7 @@ afterEach(() => {
 
 describe("réponses vides près d'un point", () => {
   const ask = (query: string) => runCitizenQuery(cfg, { query, lat: LAT, lon: LON, radiusMeters: 500 });
-  const PARKING = "Où est le parking le plus proche ?";
+  const PARKING = "Où est le parking relais le plus proche ?";
   const WORKS = "Y a-t-il des travaux près de moi ?";
 
   it.each([

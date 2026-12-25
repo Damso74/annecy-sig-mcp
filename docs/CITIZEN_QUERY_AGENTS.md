@@ -43,7 +43,7 @@ Il n'existe pas d'argument `mode` : l'outil est toujours en mode public.
 | `citizenAnswer` | Texte à relayer. Il contient déjà le disclaimer et, si besoin, les mentions « Liste partielle » et l'avertissement temps réel. |
 | `items` | Éléments trouvés : `label`, `address`, `distance_m` (autour d'un point), `geometry`, `properties` (`pmr` et `accessibilite` si connus ; détail public pour les travaux). Seule source autorisée pour citer un lieu. |
 | `limitations` | Limites à rappeler quand c'est utile (pas d'horaires temps réel, pas d'information opposable, précision géographique limitée…). |
-| `recommendedTool`, `recommendedArguments` | Traçabilité de l'appel fait. À ne pas montrer à l'usager. |
+| `recommendedTool`, `recommendedArguments` | Traçabilité de l'appel fait (pour les parkings, un seul des deux ; `citizenAnswer` nomme les deux couches). À ne pas montrer à l'usager. |
 | `source.mode` | Toujours `"public"`. |
 
 ## 3. Conduite à tenir par statut
