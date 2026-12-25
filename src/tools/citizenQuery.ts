@@ -24,7 +24,11 @@
 import type { AppConfig } from "../config.js";
 import { runRecommendLayersForIntent } from "./recommendLayersForIntent.js";
 import { runQueryLayer, runSearchNearby } from "./queryLayer.js";
-import { runSearchPublicWorksNearby, runListPublicWorks } from "./publicWorks.js";
+import {
+  PUBLIC_WORKS_PARTIAL_WARNING,
+  runListPublicWorks,
+  runSearchPublicWorksNearby,
+} from "./publicWorks.js";
 import { errorCode, errorMessages } from "../utils/errors.js";
 import { parseLatLon, parseRadiusMeters } from "../utils/validation.js";
 
@@ -54,6 +58,18 @@ const REAL_TIME_CAVEAT =
 
 const NEEDS_LOCATION_HINT =
   "Précisez un lieu (adresse, quartier, point GPS) pour que je puisse chercher les éléments les plus proches.";
+
+const PERIOD_NOT_FILTERED_NOTICE =
+  "La période demandée n'est pas filtrée : cette recherche ne porte que sur les chantiers en cours aujourd'hui, pas sur les chantiers prévus, en retard ou terminés.";
+
+const PLACE_NOT_FILTERED_NOTICE =
+  "Cette liste n'est pas filtrée par commune, quartier ou rue : pour cibler un secteur, indiquez un lieu.";
+
+const ACCESSIBILITY_NOT_FILTERED_NOTICE =
+  "Cette liste n'est pas filtrée selon l'accessibilité : fiez-vous à l'indication de chaque lieu quand elle existe, et vérifiez avant de vous déplacer.";
+
+const SPORT_TYPE_UNKNOWN_NOTICE =
+  "Les données publiques ne précisent pas le type d'équipement (piscine, gymnase, stade…) : je ne peux pas dire lesquels de ces lieux correspondent à votre demande.";
 
 const OUT_OF_SCOPE_HINT =
   "Ce service expose uniquement les couches SIG publiques d'Annecy (équipements, mobilité, vue travaux citoyenne). Pour toute autre demande, consulter les canaux officiels de la Ville d'Annecy.";
@@ -124,6 +140,13 @@ function hasSpatialIntent(query: string): boolean {
 }
 
 /**
+ * « La rue Carnot est-elle fermée ? » : la voie doit être le sujet d'une question
+ * simple. « La piscine de la rue X est-elle fermée ? » n'est pas une question travaux.
+ */
+const CLOSED_ROAD =
+  /^\s*(bonjour[\s,.!]*)?((est|ce|que|qu|c|pourquoi|quand|savoir|si|la|le|l|ma|une|un|cette|les|des|quelles?|quels?)[\s'’-]+)*(rue|route|voie|avenue|boulevard|quai|pont|chemin)s?\b[^,;.?!]*\b(barre|ferme|coupe)[^,;.?!]*[\s.?!]*$/;
+
+/**
  * Heuristique : la question vise-t-elle l'univers travaux ?
  * On préfère router vers `list_public_works` / `search_public_works_nearby`
  * plutôt que vers la couche brute (qui n'est pas exposée en public).
@@ -139,6 +162,7 @@ export function isWorksIntent(query: string): boolean {
   return (
     /(travau|chantier|voirie|deviation|perturbation)/.test(norm) ||
     /(rue|route|voie)\s+(barr|ferm|coup)/.test(norm) ||
+    CLOSED_ROAD.test(norm) ||
     /(circulation\s+pertur)/.test(norm)
   );
 }
@@ -207,7 +231,7 @@ export function asksRealTimeInfo(query: string): boolean {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "");
-  return /(horaire|heure d'ouverture|ouvert|ferme (le|a|aujourd)|tarif|prix|cout|gratuit|disponib|places? libres?|temps reel|en ce moment|maintenant|aujourd'hui)/.test(
+  return /(horaire|\bheures?\b|ouvert|\bouvr(e|ent|ir)\b|\bferme(e|es|nt)?\b|tarif|prix|cout|gratuit|disponib|places? libres?|temps reel|en ce moment|maintenant|aujourd'hui)/.test(
     norm,
   );
 }
@@ -217,10 +241,42 @@ function clampCitizenLimit(limit: number | undefined, fallback: number): number 
   return Math.min(Math.max(Math.trunc(limit), 1), CITIZEN_QUERY_MAX_LIMIT);
 }
 
-function answerWithNotices(summary: string, query: string, count: number, limit: number): string {
-  const partial = count >= limit ? " Liste partielle." : "";
-  const caveat = asksRealTimeInfo(query) ? ` ${REAL_TIME_CAVEAT}` : "";
-  return `${summary}${partial}${caveat} ${DISCLAIMER}`;
+function withoutAccents(text: string): string {
+  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+/** La question vise-t-elle des travaux à une autre période qu'aujourd'hui ? */
+function asksOtherPeriod(query: string): boolean {
+  const norm = withoutAccents(query);
+  return /(prevu|prochain|a venir|futur|bientot|demain|\bhier\b|retard|hors delai|termine|semaine|\bmois\b|week-?end|\b20\d\d\b)/.test(norm);
+}
+
+function answerWithNotices(
+  summary: string,
+  query: string,
+  partial: boolean,
+  notices: string[] = [],
+): string {
+  return [
+    summary,
+    ...(partial ? ["Liste partielle."] : []),
+    ...notices,
+    ...(asksRealTimeInfo(query) ? [REAL_TIME_CAVEAT] : []),
+    DISCLAIMER,
+  ].join(" ");
+}
+
+/** Critères de la question que la couche interrogée ne permet pas d'appliquer. */
+function unfilteredCriteriaNotices(query: string, serviceKey: string, layerId: number): string[] {
+  const norm = withoutAccents(query);
+  const notices: string[] = [];
+  const isSport = serviceKey === "equipements" && layerId === 9;
+  const isPmrParking = serviceKey === "mobilite" && layerId === 8;
+  if (isSport) notices.push(SPORT_TYPE_UNKNOWN_NOTICE);
+  if (!isPmrParking && /\b(pmr|handicap|accessib|fauteuil|mobilite reduite)/.test(norm)) {
+    notices.push(ACCESSIBILITY_NOT_FILTERED_NOTICE);
+  }
+  return notices;
 }
 
 /**
@@ -237,12 +293,16 @@ function normaliseLocation(cfg: AppConfig, input: CitizenQueryInput): CitizenQue
 }
 
 function buildItem(feature: Record<string, unknown>): CitizenQueryItem {
-  const { name, address, commune, distanceMeters, geometry } = feature;
+  const { name, address, commune, distanceMeters, geometry, pmr, accessibility } = feature;
+  // Champs publics de la couche, déjà filtrés en amont ; absents si non renseignés.
+  const access = Object.entries({ pmr, accessibilite: accessibility })
+    .filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== "");
   const addressParts = [address, commune].filter(part => typeof part === "string" && part.trim() !== "");
   return {
     label: typeof name === "string" && name.trim() !== "" ? name : undefined,
     address: addressParts.join(", ") || undefined,
     distance_m: typeof distanceMeters === "number" && Number.isFinite(distanceMeters) ? distanceMeters : undefined,
+    ...(access.length > 0 && { properties: Object.fromEntries(access) }),
     geometry,
   };
 }
@@ -256,6 +316,7 @@ async function handleWorksIntent(
   input: CitizenQueryInput & { limit: number },
 ): Promise<CitizenQueryResult> {
   const { query, limit } = input;
+  const periodNotice = asksOtherPeriod(query) ? [PERIOD_NOT_FILTERED_NOTICE] : [];
   if (typeof input.lat === "number" && typeof input.lon === "number") {
     const args = {
       latitude: input.lat,
@@ -264,6 +325,7 @@ async function handleWorksIntent(
       limit,
     };
     const out = await runSearchPublicWorksNearby(cfg, args);
+    const incomplete = out.warnings.includes(PUBLIC_WORKS_PARTIAL_WARNING);
     const items: CitizenQueryItem[] = out.items.map(it => ({
       label: it.titre_public ?? undefined,
       address: it.secteur_public ?? it.commune_deleguee ?? undefined,
@@ -278,9 +340,11 @@ async function handleWorksIntent(
       status: "answered",
       citizenAnswer: answerWithNotices(
         items.length > 0
-          ? `J'ai trouvé ${items.length} chantier(s) à proximité, vue citoyenne filtrée.`
-          : "Aucun chantier connu à cette distance.",
-        query, items.length, limit,
+          ? `J'ai trouvé ${items.length} chantier(s) en cours à proximité, vue citoyenne filtrée.`
+          : incomplete
+            ? "Je n'ai pas trouvé de chantier en cours à cette distance, mais la recherche est incomplète : je ne peux pas affirmer qu'il n'y en a pas."
+            : "Aucun chantier en cours connu à cette distance.",
+        query, items.length > 0 && (incomplete || items.length >= limit), periodNotice,
       ),
       recommendedTool: "search_public_works_nearby",
       recommendedArguments: args,
@@ -305,7 +369,9 @@ async function handleWorksIntent(
       items.length > 0
         ? "Voici les travaux actifs (vue citoyenne filtrée). Pour cibler un quartier précis, indiquez un lieu."
         : "Aucun chantier actif n'est référencé pour aujourd'hui.",
-      query, items.length, limit,
+      query,
+      out.warnings.includes(PUBLIC_WORKS_PARTIAL_WARNING),
+      periodNotice,
     ),
     recommendedTool: "list_public_works",
     recommendedArguments: { limit },
@@ -401,6 +467,7 @@ export async function runCitizenQuery(
     };
   }
 
+  const criteriaNotices = unfilteredCriteriaNotices(trimmed, top.serviceKey, top.layerId);
   const wantsLocation = hasSpatialIntent(trimmed) || top.suggestedCall.tool === "search_nearby";
 
   if (wantsLocation && !hasLocation) {
@@ -433,9 +500,9 @@ export async function runCitizenQuery(
         status: "answered",
         citizenAnswer: answerWithNotices(
           items.length > 0
-            ? `J'ai trouvé ${items.length} résultat(s) dans la couche « ${top.layerName} ».`
+            ? `J'ai trouvé ${items.length} résultat(s) autour du point indiqué dans la couche « ${top.layerName} ».`
             : `Aucun résultat à proximité dans la couche « ${top.layerName} ».`,
-          trimmed, items.length, limit,
+          trimmed, items.length >= limit, items.length > 0 ? criteriaNotices : [],
         ),
         recommendedTool: "search_nearby",
         recommendedArguments: top.suggestedCall.args,
@@ -459,7 +526,8 @@ export async function runCitizenQuery(
         items.length > 0
           ? `Voici ${items.length} élément(s) dans la couche « ${top.layerName} ».`
           : `Aucun élément trouvé pour cette question dans la couche « ${top.layerName} ».`,
-        trimmed, items.length, limit,
+        trimmed, items.length >= limit,
+        items.length > 0 ? [PLACE_NOT_FILTERED_NOTICE, ...criteriaNotices] : [],
       ),
       recommendedTool: "query_layer",
       recommendedArguments: top.suggestedCall.args,

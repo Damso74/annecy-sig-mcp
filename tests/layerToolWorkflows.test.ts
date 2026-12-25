@@ -87,8 +87,10 @@ describe("Requêtes de couche", () => {
     expect(result.features[0]).toMatchObject({ id: 5, name: expect.stringContaining("#5"), geometry: null });
     expect(result.warnings).toEqual(expect.arrayContaining([
       expect.stringContaining("Champs du registre absents"), expect.stringContaining("limite de transfert"),
-      expect.stringContaining("GeoJSON"), expect.stringContaining("géométrie utile"),
+      expect.stringContaining("GeoJSON"),
     ]));
+    // Géométrie non demandée (returnGeometry: false) : son absence n'est pas un défaut de la donnée.
+    expect(result.warnings.join(" ")).not.toContain("géométrie utile");
     const search = new URL(client.calls().at(-1)!).searchParams;
     expect([search.get("outFields"), search.get("resultOffset"), search.get("returnGeometry")]).toEqual(["OBJECTID", "3", "false"]);
   });

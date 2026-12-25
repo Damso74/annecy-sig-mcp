@@ -3,7 +3,7 @@ import { getLayerEntry } from "../registry.js";
 import { getLayerMetadata, queryLayerRequest } from "../arcgis/client.js";
 import { resolveArcgisOutFields } from "../utils/arcgisFieldValidation.js";
 import { withToolTracing } from "../runtime/logger.js";
-import { AppError } from "../utils/errors.js";
+import { parseIsoDayOrToday } from "../utils/dates.js";
 import { assertSafeWhere, parseLimit, validateServiceLayer } from "../utils/validation.js";
 import { geometryIsNullOrEmpty } from "../utils/geometry.js";
 import { normalizeTravauxFeature } from "./queryLayer.js";
@@ -11,29 +11,11 @@ import { normalizeTravauxFeature } from "./queryLayer.js";
 const TRAVAUX_SERVICE = "travaux";
 const TRAVAUX_LAYER = 3;
 
-function isoDateOrToday(raw?: string): string {
-  if (!raw || !raw.trim()) {
-    const d = new Date();
-    return d.toISOString().slice(0, 10);
-  }
-  const t = raw.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
-  const p = Date.parse(t);
-  if (!Number.isFinite(p)) {
-    throw new AppError(
-      "VALIDATION_ERROR",
-      "Date invalide : fournir une date ISO (YYYY-MM-DD ou chaîne ISO 8601).",
-      {},
-    );
-  }
-  return new Date(p).toISOString().slice(0, 10);
-}
-
 function whereActiveOnDate(isoDay: string): string {
   return `ac_date_debut <= date '${isoDay}' AND ac_date_fin >= date '${isoDay}'`;
 }
 
-function aggregateStats(rows: Record<string, unknown>[]) {
+function aggregateStats(rows: Record<string, unknown>[], geometryRequested: boolean) {
   const byStatus: Record<string, number> = {};
   let withoutGeometry = 0;
   let withoutAddress = 0;
@@ -48,7 +30,8 @@ function aggregateStats(rows: Record<string, unknown>[]) {
   }
   return {
     totalReturned: rows.length,
-    withoutGeometry,
+    // `null` = non évalué : la géométrie n’a pas été demandée au portail.
+    withoutGeometry: geometryRequested ? withoutGeometry : null,
     withoutAddress,
     withoutTitle,
     byStatus,
@@ -71,7 +54,7 @@ async function runListCurrentWorksInner(
   const mode = "internal" as const;
   validateServiceLayer(TRAVAUX_SERVICE, TRAVAUX_LAYER, mode);
   const entry = getLayerEntry(TRAVAUX_SERVICE, TRAVAUX_LAYER)!;
-  const isoDay = isoDateOrToday(input.date);
+  const isoDay = parseIsoDayOrToday(input.date);
   const where = whereActiveOnDate(isoDay);
   assertSafeWhere(where);
   const limit = parseLimit(input.limit ?? cfg.defaultResultLimit, cfg.defaultResultLimit, cfg.maxResultLimit);
@@ -106,13 +89,13 @@ async function runListCurrentWorksInner(
     );
   }
   if (parsed.formatUsed === "json") warnings.add("Réponse Esri JSON (pas GeoJSON).");
-  const rows = parsed.features.map(f => normalizeTravauxFeature(f.properties, f.geometry, true));
+  const rows = parsed.features.map(f => normalizeTravauxFeature(f.properties, f.geometry, true, returnGeometry));
 
   return {
     date: isoDay,
     travaux: rows,
     warnings: [...warnings],
-    stats: aggregateStats(rows),
+    stats: aggregateStats(rows, returnGeometry),
     source: { type: "annecy_sig_mcp_travaux", filter: where },
   };
 }
@@ -166,12 +149,12 @@ async function runListLateWorksInner(
       `Champs registre absents sur la couche ArcGIS (non inclus dans outFields) : ${sample}${more}`,
     );
   }
-  const rows = parsed.features.map(f => normalizeTravauxFeature(f.properties, f.geometry, true));
+  const rows = parsed.features.map(f => normalizeTravauxFeature(f.properties, f.geometry, true, returnGeometry));
 
   return {
     travaux: rows,
     warnings,
-    stats: aggregateStats(rows),
+    stats: aggregateStats(rows, returnGeometry),
     source: { type: "annecy_sig_mcp_travaux", filter: where },
   };
 }

@@ -73,7 +73,7 @@ export async function runGenerateInternalDashboardBrief(
   const curR = cur.map(redactTravail);
   const latR = lat.map(redactTravail);
 
-  const travauxSansGeometrie = current.stats.withoutGeometry;
+  const travauxSansGeometrie = current.stats.withoutGeometry ?? 0;
   const travauxSansAdresse = current.stats.withoutAddress;
   const travauxSansTitre = current.stats.withoutTitle;
   const heuristicNonConforme = countNonConforme(curR) + countNonConforme(latR);

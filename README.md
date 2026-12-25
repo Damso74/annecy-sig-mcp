@@ -205,7 +205,8 @@ sont ni demandés à ArcGIS ni restitués.
 ```
 
 **Réponse** : un objet JSON avec `status`, `citizenAnswer` (texte prêt à
-relayer), `items` (libellé, adresse, distance, géométrie), `limitations`,
+relayer), `items` (libellé, adresse, distance, géométrie, accessibilité si
+connue), `limitations`,
 `recommendedTool` / `recommendedArguments` (traçabilité) et
 `source.mode = "public"`.
 
@@ -231,6 +232,8 @@ relayer), `items` (libellé, adresse, distance, géométrie), `limitations`,
   explicitement.
 - **Travaux** : seule la vue citoyenne filtrée est utilisée
   (`list_public_works`, `search_public_works_nearby`), jamais la couche brute.
+  Seuls les chantiers en cours sont cherchés : pour une autre période (prévus,
+  en retard), `citizenAnswer` le dit.
   Sans point de référence, la réponse liste les travaux actifs en général et
   ne les attribue pas à la rue citée.
 - **Hors Annecy** : autour d'un point éloigné, aucun équipement d'Annecy n'est

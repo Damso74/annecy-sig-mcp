@@ -7,6 +7,30 @@
 > `source.serverVersion` exposé par le serveur reste donc `1.0.0` jusqu'au
 > prochain bump explicite.
 
+### V1.3.3 — corrections de l'audit de fiabilité (2026-12-25)
+
+- **Pannes** : une erreur ArcGIS renvoyée en HTTP 200 n'est plus gardée en
+  cache ; le service revient dès que le portail répond.
+- **Travaux à proximité** : `distance_m` est la distance à la partie la plus
+  proche du chantier (0 à l'intérieur), et non plus à son centre. Un chantier
+  de rue étendu n'est plus annoncé comme absent.
+- **Listes coupées** : `list_public_works` et `search_public_works_nearby`
+  avertissent quand la limite est atteinte. `citizen_query` n'affirme plus
+  « Aucun chantier » après une recherche incomplète.
+- **Dates** : « aujourd'hui » suit l'heure d'Annecy ; une date impossible
+  (31 février) est refusée ; une date de fin vide n'est plus une incohérence.
+- **Géométrie** : elle n'est plus signalée manquante quand elle n'a pas été
+  demandée. Dans `list_current_works` et `list_late_works` (mode internal),
+  `stats.withoutGeometry` vaut alors `null` (non évalué).
+- **`citizen_query`** : reconnaît « la rue X est-elle fermée ? », « à quelle
+  heure ouvre / ferme », « mobilité réduite », les horodateurs, les cimetières
+  et la location de salle. La réponse dit clairement quand la période, le lieu,
+  l'accessibilité ou le type d'équipement sportif ne sont pas filtrés.
+  `items[].properties` contient `pmr` et `accessibilite` quand ils sont connus.
+- **Inventaire** : l'échantillon ne demande plus jamais `outFields=*`
+  (`SECURITY.md` §3). La valeur `star` reste dans les contrats JSON pour
+  compatibilité mais n'est plus produite.
+
 ### V1.3.2 — tests sans réseau, santé publique réduite (2026-12-10)
 
 - **Tests** : les 5 tests « réseau optionnel » (`RUN_NETWORK_TESTS`) des

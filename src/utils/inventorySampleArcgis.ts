@@ -4,12 +4,13 @@ import { queryLayerRequest, type ParsedQueryResult } from "../arcgis/client.js";
 import { isAppError } from "./errors.js";
 import type { RegistryArcgisFieldValidation } from "./arcgisFieldValidation.js";
 
-export type InventorySampleFallbackUsed = "registry_valid" | "star" | "objectid_only" | "none";
+export type InventorySampleFallbackUsed = "registry_valid" | "objectid_only" | "none";
 export type InventorySampleStatus = "ok" | "empty" | "failed";
 
 /**
- * Échantillon ArcGIS pour l’inventaire : champs registre validés, puis fallbacks `*` et `objectIdField`.
- * Les fallbacks ne s’enchaînent qu’en cas d’**erreur** de requête ; un résultat vide reste `empty`.
+ * Échantillon ArcGIS pour l’inventaire : champs registre validés, puis fallback `objectIdField`.
+ * Jamais `*` : aucun champ hors registre ne doit être demandé en `outFields` (SECURITY.md §3).
+ * Le fallback ne s’enchaîne qu’en cas d’**erreur** de requête ; un résultat vide reste `empty`.
  */
 export async function fetchInventorySampleWithFallbacks(
   cfg: AppConfig,
@@ -36,10 +37,14 @@ export async function fetchInventorySampleWithFallbacks(
   if (validation.validFields.length > 0) {
     attempts.push({ label: "registry_valid", outFields: validation.validFields.join(",") });
   }
-  attempts.push({ label: "star", outFields: "*" });
   const oid = validation.objectIdField;
   if (oid) {
     attempts.push({ label: "objectid_only", outFields: oid });
+  }
+
+  if (attempts.length === 0) {
+    // Métadonnées sans aucun champ : rien à valider, on demande la liste du registre.
+    attempts.push({ label: "registry_valid", outFields: validation.missingFields.join(",") });
   }
 
   let lastError = "";
@@ -72,7 +77,7 @@ export async function fetchInventorySampleWithFallbacks(
     sampleStatus: "failed",
     sampleError:
       lastError ||
-      "Échantillon indisponible après fallbacks (champs registre validés, *, objectIdField) ; comptage / métadonnées seuls.",
+      "Échantillon indisponible après fallbacks (champs registre validés, objectIdField) ; comptage / métadonnées seuls.",
     sampleFallbackUsed: "none",
   };
 }

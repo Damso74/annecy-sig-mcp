@@ -2,13 +2,9 @@ import type { AppConfig } from "../config.js";
 import { AppError, isAppError } from "../utils/errors.js";
 import { isSpatialRejection, queryLayerRequest } from "../arcgis/client.js";
 import { lowerPropertyKeys } from "../utils/properties.js";
-import { timestampMsToIsoString } from "../utils/dates.js";
-import {
-  geometryIsNullOrEmpty,
-  representativeLatLon,
-  type LatLon,
-} from "../utils/geometry.js";
-import { haversineMeters } from "../utils/distance.js";
+import { endsBeforeStart, parseIsoDayOrToday, timestampMsToIsoString } from "../utils/dates.js";
+import { geometryIsNullOrEmpty } from "../utils/geometry.js";
+import { distanceToGeometryMeters } from "../utils/distance.js";
 import { parseLatLon, parseRadiusMeters } from "../utils/validation.js";
 import { buildPublicWorkId } from "../utils/publicId.js";
 import { SERVER_VERSION } from "../runtime/version.js";
@@ -87,54 +83,12 @@ const FORBIDDEN_PUBLIC_WORK_KEY_SUBSTRINGS = [
   "objectid",
 ] as const;
 
-const TODAY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+/** Avertissement ajouté quand d'autres chantiers peuvent exister au-delà de la réponse. */
+export const PUBLIC_WORKS_PARTIAL_WARNING =
+  "Liste peut-être incomplète : la limite de résultats est atteinte, d’autres chantiers peuvent exister.";
 
 const PUBLIC_DISCLAIMER =
   "Information indicative issue d’un flux public filtré. Pour une information opposable, consulter les canaux officiels de la Ville.";
-
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-/**
- * Variante locale qui gère **aussi** les géométries Esri (`rings`,
- * `paths`, `x/y`) en plus du GeoJSON pris en charge par
- * `representativeLatLon`. La couche travaux ArcGIS est servie en Esri JSON
- * une fois sur deux (selon le succès du fallback `geojson`), donc on a besoin
- * du support natif Esri ici pour calculer la distance au point requêté.
- */
-function publicWorkRepresentativeLatLon(geometry: unknown): LatLon | null {
-  const native = representativeLatLon(geometry);
-  if (native) return native;
-  if (!geometry || typeof geometry !== "object") return null;
-  const g = geometry as { rings?: unknown; paths?: unknown };
-  if (Array.isArray(g.rings) && g.rings.length > 0) {
-    const ring = g.rings[0];
-    if (Array.isArray(ring) && ring.length > 0) {
-      let sx = 0;
-      let sy = 0;
-      let n = 0;
-      for (const c of ring) {
-        if (Array.isArray(c) && c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1])) {
-          sx += c[0];
-          sy += c[1];
-          n++;
-        }
-      }
-      if (n > 0) return { lon: sx / n, lat: sy / n };
-    }
-  }
-  if (Array.isArray(g.paths) && g.paths.length > 0) {
-    const path = g.paths[0];
-    if (Array.isArray(path) && path.length > 0) {
-      const mid = path[Math.floor(path.length / 2)];
-      if (Array.isArray(mid) && Number.isFinite(mid[0]) && Number.isFinite(mid[1])) {
-        return { lon: mid[0], lat: mid[1] };
-      }
-    }
-  }
-  return null;
-}
 
 /**
  * Variante locale du test « géométrie vide » qui considère comme vides les
@@ -148,21 +102,6 @@ function publicWorkGeometryIsEmpty(geometry: unknown): boolean {
     if (Array.isArray(g.paths) && g.paths.length === 0) return true;
   }
   return false;
-}
-
-function isoDateOrToday(raw?: string): string {
-  if (!raw || !raw.trim()) return todayIso();
-  const t = raw.trim();
-  if (TODAY_REGEX.test(t)) return t;
-  const p = Date.parse(t);
-  if (!Number.isFinite(p)) {
-    throw new AppError(
-      "VALIDATION_ERROR",
-      "Date invalide : fournir une date ISO (YYYY-MM-DD ou chaîne ISO 8601).",
-      {},
-    );
-  }
-  return new Date(p).toISOString().slice(0, 10);
 }
 
 function clampLimit(raw: number | undefined, fallback: number, max: number): number {
@@ -303,18 +242,20 @@ export function normalizePublicWorkFeature(feature: {
   properties: Record<string, unknown>;
   geometry: unknown;
   includeGeometry?: boolean;
+  /** `false` si la géométrie n’a pas été demandée au portail : son absence ne dit alors rien. */
+  geometryRequested?: boolean;
 }): PublicWorkItem {
   const p = lowerPropertyKeys(feature.properties);
   const d1 = timestampMsToIsoString(p.ac_date_debut);
   const d2 = timestampMsToIsoString(p.ac_date_fin);
 
   const flags: PublicWorkItem["qualityFlags"] = {};
-  if (publicWorkGeometryIsEmpty(feature.geometry)) flags.missingGeometry = true;
+  if (feature.geometryRequested !== false && publicWorkGeometryIsEmpty(feature.geometry)) {
+    flags.missingGeometry = true;
+  }
   if (!p.adresse || String(p.adresse).trim() === "") flags.missingAddress = true;
   if (!p.titre || String(p.titre).trim() === "") flags.missingTitle = true;
-  const nd = Number(p.ac_date_debut);
-  const nf = Number(p.ac_date_fin);
-  if (Number.isFinite(nd) && Number.isFinite(nf) && nf < nd) flags.dateIncoherence = true;
+  if (endsBeforeStart(p.ac_date_debut, p.ac_date_fin)) flags.dateIncoherence = true;
 
   const geo = redactPublicWorkGeometry(feature.geometry, feature.includeGeometry === true);
 
@@ -434,7 +375,7 @@ export async function runListPublicWorks(
   input: ListPublicWorksInput,
 ): Promise<PublicWorksResult> {
   assertModeIsPublic(input.mode);
-  const isoDay = isoDateOrToday(input.date);
+  const isoDay = parseIsoDayOrToday(input.date);
   const limit = clampLimit(input.limit, 20, 100);
   const includeGeometry = input.includeGeometry === true;
   const status = input.status ?? "active";
@@ -472,8 +413,13 @@ export async function runListPublicWorks(
       properties: f.properties,
       geometry: f.geometry,
       includeGeometry,
+      geometryRequested: includeGeometry,
     }),
   );
+
+  if (parsed.rawExceeded || parsed.features.length >= limit) {
+    warnings.push(PUBLIC_WORKS_PARTIAL_WARNING);
+  }
 
   if (items.some(i => i.qualityFlags.missingGeometry) && includeGeometry) {
     warnings.push(
@@ -511,7 +457,7 @@ export async function runSearchPublicWorksNearby(
     500,
     cfg.maxSearchRadiusMeters,
   );
-  const isoDay = isoDateOrToday(input.date);
+  const isoDay = parseIsoDayOrToday(input.date);
   const limit = clampLimit(input.limit, 10, 50);
   const includeGeometry = input.includeGeometry === true;
   const consultedAt = new Date().toISOString();
@@ -521,6 +467,7 @@ export async function runSearchPublicWorksNearby(
   // On demande systématiquement la géométrie côté ArcGIS pour pouvoir trier par
   // distance ; la sortie respecte tout de même `includeGeometry` côté client.
   let parsed: Awaited<ReturnType<typeof queryLayerRequest>>;
+  let poolLimit = Math.min(cfg.maxResultLimit, Math.max(limit * 5, 100));
   let spatialServerFilterUsed = true;
   try {
     parsed = await callPublicTravauxQuery(cfg, {
@@ -531,7 +478,7 @@ export async function runSearchPublicWorksNearby(
       outFields: PUBLIC_WORKS_OUT_FIELDS.join(","),
       returnGeometry: true,
       outSR: 4326,
-      limit: Math.min(cfg.maxResultLimit, Math.max(limit * 5, 100)),
+      limit: poolLimit,
       geometry: `${lon},${lat}`,
       geometryType: "esriGeometryPoint",
       inSR: 4326,
@@ -543,6 +490,7 @@ export async function runSearchPublicWorksNearby(
     cfg.requestSignal?.throwIfAborted();
     if (!isSpatialRejection(e)) throw e;
     spatialServerFilterUsed = false;
+    poolLimit = Math.min(cfg.maxResultLimit, Math.max(limit * 10, 200));
     warnings.push(
       "Filtre spatial ArcGIS indisponible : fallback sur requête large + filtre Haversine côté serveur.",
     );
@@ -554,7 +502,7 @@ export async function runSearchPublicWorksNearby(
       outFields: PUBLIC_WORKS_OUT_FIELDS.join(","),
       returnGeometry: true,
       outSR: 4326,
-      limit: Math.min(cfg.maxResultLimit, Math.max(limit * 10, 200)),
+      limit: poolLimit,
     });
   }
 
@@ -565,15 +513,16 @@ export async function runSearchPublicWorksNearby(
   const itemsWithDistance: PublicWorkNearbyItem[] = [];
   let geometryUnusableCount = 0;
   for (const f of parsed.features) {
-    const rep = publicWorkRepresentativeLatLon(f.geometry);
-    if (!rep) {
+    // Distance à la partie la plus proche du chantier, pas à son centre : un
+    // chantier de rue peut commencer devant l’usager et être centré bien plus loin.
+    const distance_m = distanceToGeometryMeters(lat, lon, f.geometry);
+    if (distance_m === null) {
       // Sans géométrie exploitable, impossible de garantir la pertinence
       // « près de moi » — on retire l’entité plutôt que de la fournir sans
       // distance (cohérent avec le contrat citoyen).
       geometryUnusableCount++;
       continue;
     }
-    const distance_m = haversineMeters(lat, lon, rep.lat, rep.lon);
     if (distance_m > radiusMeters) continue;
     const base = normalizePublicWorkFeature({
       properties: f.properties,
@@ -595,6 +544,10 @@ export async function runSearchPublicWorksNearby(
     return da - db;
   });
   const sliced = itemsWithDistance.slice(0, limit);
+
+  if (parsed.rawExceeded || parsed.features.length >= poolLimit || itemsWithDistance.length > limit) {
+    warnings.push(PUBLIC_WORKS_PARTIAL_WARNING);
+  }
 
   const result: PublicWorksNearbyResult = {
     items: sliced,

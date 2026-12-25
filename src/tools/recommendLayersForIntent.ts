@@ -43,6 +43,9 @@ export type RecommendIntentResult = {
   source: { type: "annecy_sig_mcp_intent_router" };
 };
 
+/** « louer une salle », « location d'une salle » : ce n'est pas une location de vélo. */
+const ROOM_RENTAL = /\b(lou(er|e)|location|reserv\w*)( (d|de|des|la|les|une))* salles?\b/i;
+
 /**
  * Mots-clés métier injectés en fallback : étend la couverture du matching
  * au-delà du libellé de la couche (ex. "voiture" → couches stationnement).
@@ -68,10 +71,15 @@ const KEYWORD_BOOSTS: Array<{
   },
   {
     pattern: /\b(lou(?:er|e)|location|velonecy|libre[ -]service)/i,
+    unless: ROOM_RENTAL,
     matches: [{ serviceKey: "mobilite", layerId: 3, reason: "location de vélos (vélonecy)", weight: 2 }],
   },
   {
-    pattern: /\b(pmr|handicap|accessib|fauteuil)/i,
+    pattern: ROOM_RENTAL,
+    matches: [{ serviceKey: "equipements", layerId: 10, reason: "location d'une salle municipale" }],
+  },
+  {
+    pattern: /\b(pmr|handicap|accessib|fauteuil|mobilite reduite)/i,
     matches: [
       { serviceKey: "mobilite", layerId: 8, reason: "intention places PMR" },
       { serviceKey: "equipements", layerId: 5, reason: "WC publics PMR" },
@@ -85,6 +93,16 @@ const KEYWORD_BOOSTS: Array<{
       { serviceKey: "mobilite", layerId: 2, reason: "parkings relais" },
       { serviceKey: "mobilite", layerId: 7, reason: "parking moto" },
     ],
+  },
+  // Poids 1 : avec le mot du libellé, atteint tout juste le score minimal de
+  // `citizen_query` (2) sans passer devant une couche plus précise.
+  {
+    pattern: /\bhorodateur/i,
+    matches: [{ serviceKey: "mobilite", layerId: 1, reason: "horodateurs", weight: 1 }],
+  },
+  {
+    pattern: /\bcimetiere/i,
+    matches: [{ serviceKey: "equipements", layerId: 4, reason: "cimetières", weight: 1 }],
   },
   {
     pattern: /\b(toilet|wc|sanitair|urinoir)/i,

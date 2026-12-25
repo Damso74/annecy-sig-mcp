@@ -1,3 +1,5 @@
+import { AppError } from "./errors.js";
+
 export type TimestampParseResult = {
   isoUtc: string;
   /** Indication lisible côté Europe (date locale approximative via ISO). */
@@ -75,4 +77,46 @@ export function utcDayBoundsMs(isoDate: string): { startMs: number; endMs: numbe
   const day = Number(m[3]);
   const startMs = Date.UTC(y, mo, day);
   return { startMs, endMs: startMs + MS_PER_DAY - 1 };
+}
+
+const annecyDayFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Europe/Paris",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** Jour civil `YYYY-MM-DD` à l'heure d'Annecy (et non en UTC). */
+export function annecyIsoDay(date: Date = new Date()): string {
+  const parts = Object.fromEntries(annecyDayFormat.formatToParts(date).map(p => [p.type, p.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function isRealCalendarDay(isoDay: string): boolean {
+  const d = new Date(`${isoDay}T00:00:00Z`);
+  // `Date` accepte le 31 février et le reporte en mars : comparer après conversion.
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === isoDay;
+}
+
+/** Date fournie par l'appelant ramenée à `YYYY-MM-DD` ; aujourd'hui à Annecy si absente. */
+export function parseIsoDayOrToday(raw?: string): string {
+  const t = raw?.trim();
+  if (!t) return annecyIsoDay();
+  const day = /^\d{4}-\d{2}-\d{2}(?!\d)/.exec(t)?.[0];
+  const ms = Date.parse(t);
+  if (!Number.isFinite(ms) || (day && !isRealCalendarDay(day))) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "Date invalide : fournir une date ISO existante (YYYY-MM-DD ou chaîne ISO 8601).",
+      {},
+    );
+  }
+  return day === t ? t : annecyIsoDay(new Date(ms));
+}
+
+/** Vrai seulement si les deux dates sont renseignées et que la fin précède le début. */
+export function endsBeforeStart(start: unknown, end: unknown): boolean {
+  const startIso = timestampMsToIsoString(start).value;
+  const endIso = timestampMsToIsoString(end).value;
+  return startIso !== null && endIso !== null && Date.parse(endIso) < Date.parse(startIso);
 }

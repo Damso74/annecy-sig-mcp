@@ -39,9 +39,8 @@ describe("fetchInventorySampleWithFallbacks", () => {
     spy.mockRestore();
   });
 
-  it("passe à objectId après échec des champs registre et de *", async () => {
+  it("passe à objectId après échec des champs registre, sans jamais demander *", async () => {
     spy
-      .mockRejectedValueOnce(new Error("Failed to execute query"))
       .mockRejectedValueOnce(new Error("Failed to execute query"))
       .mockResolvedValueOnce({
         formatUsed: "json" as const,
@@ -57,8 +56,7 @@ describe("fetchInventorySampleWithFallbacks", () => {
 
     expect(r.sampleStatus).toBe("ok");
     expect(r.sampleFallbackUsed).toBe("objectid_only");
-    expect(spy).toHaveBeenCalledTimes(3);
-    const third = spy.mock.calls[2]?.[0];
-    expect(third?.outFields).toBe("OBJECTID");
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy.mock.calls.map(([params]) => params.outFields)).toEqual(["bad_field_only_x", "OBJECTID"]);
   });
 });
