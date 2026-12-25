@@ -71,6 +71,12 @@ const ACCESSIBILITY_NOT_FILTERED_NOTICE =
 const SPORT_TYPE_UNKNOWN_NOTICE =
   "Les données publiques ne précisent pas le type d'équipement (piscine, gymnase, stade…) : je ne peux pas dire lesquels de ces lieux correspondent à votre demande.";
 
+const SCHOOL_LEVEL_NOT_FILTERED_NOTICE =
+  "Cette liste n'est pas filtrée par niveau (maternelle, élémentaire, collège, lycée) : vérifiez celui de chaque établissement.";
+
+const CULTURE_TYPE_NOT_FILTERED_NOTICE =
+  "Cette liste n'est pas filtrée par type de lieu culturel (bibliothèque, musée, théâtre…) : vérifiez celui de chaque lieu.";
+
 const EMPTY_NOT_ABSENCE_NOTICE =
   "Cela ne prouve pas qu'il n'y en a pas : seules ces données ont été consultées, et elles peuvent être incomplètes.";
 
@@ -290,9 +296,12 @@ function answerWithNotices(
 function unfilteredCriteriaNotices(query: string, serviceKey: string, layerId: number): string[] {
   const norm = withoutAccents(query);
   const notices: string[] = [];
-  const isSport = serviceKey === "equipements" && layerId === 9;
   const isPmrParking = serviceKey === "mobilite" && layerId === 8;
-  if (isSport) notices.push(SPORT_TYPE_UNKNOWN_NOTICE);
+  if (serviceKey === "equipements") {
+    if (layerId === 1) notices.push(SCHOOL_LEVEL_NOT_FILTERED_NOTICE);
+    if (layerId === 6) notices.push(CULTURE_TYPE_NOT_FILTERED_NOTICE);
+    if (layerId === 9) notices.push(SPORT_TYPE_UNKNOWN_NOTICE);
+  }
   if (!isPmrParking && /\b(pmr|handicap|accessib|fauteuil|mobilite reduite)/.test(norm)) {
     notices.push(ACCESSIBILITY_NOT_FILTERED_NOTICE);
   }

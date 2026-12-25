@@ -13,7 +13,7 @@ export const TYPO_VOCABULARY = [
   "travaux", "chantier", "deviation", "voirie",
   "parking", "stationnement", "voiture", "horodateur", "electrique", "recharge", "trottinette",
   "toilettes", "ecole", "college", "maternelle", "primaire", "creche", "garderie",
-  "gymnase", "piscine", "musee", "theatre", "cimetiere", "handicape", "verger", "jardin",
+  "gymnase", "piscine", "musee", "theatre", "bibliotheque", "mediatheque", "cimetiere", "handicape", "verger", "jardin",
 ] as const;
 
 /**
@@ -24,7 +24,7 @@ export const REAL_WORDS_NEAR_VOCABULARY: ReadonlySet<string> = new Set(
   ("breche cheche crache crachee croche crochee cruche preche prechee reche berger venger verge vergee verrier verser " +
     "chanter chantiez chatier cimeterre collage collette collete colletee collige colligee collegue colere " +
     "decharge dechargee rechange rechangee gymnaste lectrice selectrice electrice electrise electrisee erectrice " +
-    "frimaire hoirie jardon materielle paternelle stationnerent tertre voilette tuilette toiture voilure voire")
+    "frimaire hoirie jardon materielle mediatique paternelle stationnerent tertre voilette tuilette toiture voilure voire")
     .split(" ").flatMap(word => [word, `${word}s`]),
 );
 

@@ -200,8 +200,12 @@ const EQUIPEMENTS: Question[] = [
   { n: 36, q: "Où est le cimetière ?", defect: "D7", layers: ["equipements/4"], check: hasLabels("Cimetière fictif") },
   { n: 37, q: "Où louer une salle municipale ?", defect: "D5", layers: ["equipements/10"] },
   { n: 38, q: "Où sont les jardins partagés ?", layers: ["equipements/7"], check: hasLabels("Jardin partagé fictif") },
-  // Refus honnêtes. Le contenu réel des couches n'est pas vérifiable hors réseau.
-  { n: 39, q: "Où est la médiathèque ?", status: "out_of_scope", check: refusesHonestly },
+  {
+    // Attente d'origine : refus. Même traitement que « bibliothèque » : la couche culturelle, sans promettre le type.
+    n: 39, q: "Où est la médiathèque ?", layers: ["equipements/6"],
+    check: r => expect(r.citizenAnswer).toContain("n'est pas filtrée par type de lieu culturel"),
+  },
+  // Refus honnête. Le contenu réel des couches n'est pas vérifiable hors réseau.
   { n: 40, q: "Où est la mairie ?", status: "out_of_scope", check: refusesHonestly },
 ];
 

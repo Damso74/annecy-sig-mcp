@@ -46,7 +46,7 @@ Relecture contradictoire du même jour (`tests/relectureContradictoire.test.ts`)
   format non ISO (« 02/07/2026 ») est refusé au lieu d'être lu à l'américaine.
 - **Pannes** : la réponse `{ "status": "error" }` n'est plus gardée en cache.
 
-Routage des questions d'habitants (100 questions rejouées) :
+Routage des questions d'habitants (120 questions rejouées) :
 
 - **Parkings** : une question sur les parkings interroge les deux couches
   publiques (`mobilite/16` et `mobilite/2`), sauf si elle nomme les parkings
@@ -58,7 +58,9 @@ Routage des questions d'habitants (100 questions rejouées) :
   n'est plus pris pour un « élu ».
 - **Refus conservés** : élus, agents, données internes, documents officiels ;
   élections et convoyeurs de fonds sont maintenant refusés explicitement.
-- **Critères non filtrés** : saison, mois, gratuité et disponibilité signalés.
+- **Critères non filtrés** : saison, mois, gratuité et disponibilité signalés,
+  ainsi que le niveau des établissements scolaires et le type de lieu culturel.
+- **Bibliothèques et médiathèques** : mènent aux équipements culturels.
 
 ### V1.3.2 — tests sans réseau, santé publique réduite (2026-12-10)
 

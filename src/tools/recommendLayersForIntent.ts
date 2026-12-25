@@ -133,7 +133,7 @@ const KEYWORD_BOOSTS: Array<{
     ],
   },
   {
-    pattern: /\b(culture|musee|theatre|concert|spectacle|expo)/i,
+    pattern: /\b(culture|bibliotheque|mediatheque|musee|theatre|concert|spectacle|expo)/i,
     matches: [{ serviceKey: "equipements", layerId: 6, reason: "équipements culturels" }],
   },
   {

@@ -63,7 +63,7 @@ describe("correction des fautes de frappe", () => {
     ["ecol", "ecole"], ["horodatteurs", "horodateur"], ["cimetierre", "cimetiere"], ["parkin", "parking"],
   ])("%s → %s", (typo, word) => expect(correctTypos(typo)).toBe(word));
 
-  it.each(["chanter", "décharge", "collage", "berger", "cruche", "gymnaste", "voire", "électrice", "toiture", "mousse", "colle", "verser"])(
+  it.each(["chanter", "décharge", "collage", "berger", "cruche", "gymnaste", "voire", "électrice", "toiture", "médiatique", "mousse", "colle", "verser"])(
     "« %s » est un vrai mot : inchangé",
     word => expect(correctTypos(word)).toBe(word.normalize("NFD").replace(/[\u0300-\u036f]/g, "")),
   );
@@ -89,6 +89,37 @@ describe("faux amis du routage", () => {
     ["salle de sport", "equipements/9"],
     ["charger ma voiture", "mobilite/9"],
   ])("« %s » → %s", (intent, expected) => expect(top(intent)).toBe(expected));
+});
+
+describe("type de lieu non filtré : la réponse le dit", () => {
+  const portal = (layer: number, ...names: string[]): FixtureMatcher[] => [
+    { match: url => !url.includes("/query"), body: { id: layer, fields: ["objectid", "nom"].map(name => ({ name, type: "esriFieldTypeString" })) } },
+    { match: `EQUIPEMENTS/MapServer/${layer}/query`, body: {
+      type: "FeatureCollection",
+      features: names.map((nom, i) => ({
+        type: "Feature", properties: { objectid: i + 1, nom }, geometry: { type: "Point", coordinates: [HERE.lon, HERE.lat] },
+      })),
+    } },
+  ];
+
+  it.each([
+    ["sans point", "Où sont les écoles maternelles ?", {}],
+    ["près d'un point", "Je cherche une maternelle pour ma fille", HERE],
+  ])("maternelles, %s : la liste contient aussi d'autres niveaux", async (_label, query, place) => {
+    usePortal(...portal(1, "Maternelle fictive", "Collège fictif", "Lycée fictif"));
+    const r = await runCitizenQuery(cfg, { query, ...place });
+    expect(r.items).toHaveLength(3);
+    expect(r.citizenAnswer).toContain("n'est pas filtrée par niveau (maternelle, élémentaire, collège, lycée)");
+  });
+
+  it.each(["Où est la bibliothèque des Teppes ?", "Où est la médiathèque ?", "bibliotèque la plus proche"])(
+    "« %s » : équipements culturels, sans promettre que ce sont des bibliothèques", async query => {
+      usePortal(...portal(6, "Musée fictif", "Bibliothèque fictive"));
+      const r = await runCitizenQuery(cfg, { query, ...HERE });
+      expect(r.items.map(i => i.label)).toContain("Bibliothèque fictive");
+      expect(r.citizenAnswer).toContain("n'est pas filtrée par type de lieu culturel");
+    },
+  );
 });
 
 describe("tous les parkings publics", () => {
