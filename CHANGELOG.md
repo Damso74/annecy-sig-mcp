@@ -7,6 +7,61 @@
 > `source.serverVersion` exposé par le serveur reste donc `1.0.0` jusqu'au
 > prochain bump explicite.
 
+### V1.3.3 — corrections de l'audit de fiabilité (2026-12-25)
+
+- **Pannes** : une erreur ArcGIS renvoyée en HTTP 200 n'est plus gardée en
+  cache ; le service revient dès que le portail répond.
+- **Travaux à proximité** : `distance_m` est la distance à la partie la plus
+  proche du chantier (0 à l'intérieur), et non plus à son centre. Un chantier
+  de rue étendu n'est plus annoncé comme absent.
+- **Listes coupées** : `list_public_works` et `search_public_works_nearby`
+  avertissent quand la limite est atteinte. `citizen_query` n'affirme plus
+  « Aucun chantier » après une recherche incomplète.
+- **Dates** : « aujourd'hui » suit l'heure d'Annecy ; une date impossible
+  (31 février) est refusée ; une date de fin vide n'est plus une incohérence.
+- **Géométrie** : elle n'est plus signalée manquante quand elle n'a pas été
+  demandée. Dans `list_current_works` et `list_late_works` (mode internal),
+  `stats.withoutGeometry` vaut alors `null` (non évalué).
+- **`citizen_query`** : reconnaît « la rue X est-elle fermée ? », « à quelle
+  heure ouvre / ferme », « mobilité réduite », les horodateurs, les cimetières
+  et la location de salle. La réponse dit clairement quand la période, le lieu,
+  l'accessibilité ou le type d'équipement sportif ne sont pas filtrés.
+  `items[].properties` contient `pmr` et `accessibilite` quand ils sont connus.
+- **Inventaire** : l'échantillon ne demande plus jamais `outFields=*`
+  (`SECURITY.md` §3). La valeur `star` reste dans les contrats JSON pour
+  compatibilité mais n'est plus produite.
+
+Relecture contradictoire du même jour (`tests/relectureContradictoire.test.ts`) :
+
+- **Équipements à proximité** : `search_nearby` mesure lui aussi la distance à
+  la partie la plus proche. Une zone ou une ligne étendue n'est plus annoncée
+  comme absente ; `distanceMeters` vaut 0 à l'intérieur d'une surface.
+- **Réponses vides** : `citizen_query` dit qu'une réponse vide ne prouve pas
+  une absence, annonce le rayon et la couche cherchés, et dit que la recherche
+  est incomplète si la limite est atteinte ou
+  si un élément reçu n'a pas de position exploitable.
+- **Listes coupées** : `search_nearby`, `list_current_works`, `list_late_works`
+  et le brief interne avertissent aussi.
+- **Dates** : une date avec heure mais sans fuseau garde le jour écrit ; un
+  format non ISO (« 02/07/2026 ») est refusé au lieu d'être lu à l'américaine.
+- **Pannes** : la réponse `{ "status": "error" }` n'est plus gardée en cache.
+
+Routage des questions d'habitants (120 questions rejouées) :
+
+- **Parkings** : une question sur les parkings interroge les deux couches
+  publiques (`mobilite/16` et `mobilite/2`), sauf si elle nomme les parkings
+  relais. Une couche en panne rend la réponse « incomplète ».
+- **Hors sujet** : nom de voie (« rue des Écoles »), lieu de repère, aire de
+  jeux, carte de bus ou location sans vélo ne mènent plus à une autre couche.
+- **Refus à tort** : fautes de frappe proches du vocabulaire des couches, mots
+  familiers, vergers, salles des fêtes et « barré » sont reconnus. « celui »
+  n'est plus pris pour un « élu ».
+- **Refus conservés** : élus, agents, données internes, documents officiels ;
+  élections et convoyeurs de fonds sont maintenant refusés explicitement.
+- **Critères non filtrés** : saison, mois, gratuité et disponibilité signalés,
+  ainsi que le niveau des établissements scolaires et le type de lieu culturel.
+- **Bibliothèques et médiathèques** : mènent aux équipements culturels.
+
 ### V1.3.2 — tests sans réseau, santé publique réduite (2026-12-10)
 
 - **Tests** : les 5 tests « réseau optionnel » (`RUN_NETWORK_TESTS`) des

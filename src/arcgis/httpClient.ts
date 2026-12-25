@@ -122,6 +122,12 @@ function ttlFor(url: string, cfg: AppConfig): number {
   return isMeta ? cfg.arcgisMetadataCacheTtlMs : cfg.arcgisCacheTtlMs;
 }
 
+/** ArcGIS signale aussi ses pannes en HTTP 200 : `{ error }` ou `{ status: "error", messages }`. */
+function isArcgisErrorBody(body: unknown): boolean {
+  if (body === null || typeof body !== "object") return false;
+  return "error" in body || ("status" in body && body.status === "error");
+}
+
 export const networkArcgisHttpClient: ArcgisHttpClient = {
   async getJson(url: string, cfg: AppConfig): Promise<unknown> {
     cfg.requestSignal?.throwIfAborted();
@@ -181,7 +187,8 @@ export const networkArcgisHttpClient: ArcgisHttpClient = {
     }
     try {
       const parsed = JSON.parse(text) as unknown;
-      if (ttl > 0 && generation === cacheGeneration) {
+      // Une erreur mise en cache prolongerait une panne passagère pendant tout le TTL.
+      if (ttl > 0 && generation === cacheGeneration && !isArcgisErrorBody(parsed)) {
         cacheResponse(url, { expiresAt: Date.now() + ttl, bytes, value: parsed });
       }
       return parsed;

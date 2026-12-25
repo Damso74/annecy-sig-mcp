@@ -2,9 +2,10 @@ import type { AppConfig } from "../config.js";
 import { getLayerEntry } from "../registry.js";
 import type { LayerRegistryEntry, VisibilityMode } from "../registry.js";
 import { getLayerMetadata, isSpatialRejection, queryLayerRequest } from "../arcgis/client.js";
-import { timestampMsToIsoString } from "../utils/dates.js";
-import { geometryIsNullOrEmpty, representativeLatLon } from "../utils/geometry.js";
-import { haversineMeters } from "../utils/distance.js";
+import { endsBeforeStart, timestampMsToIsoString } from "../utils/dates.js";
+import { geometryIsNullOrEmpty } from "../utils/geometry.js";
+import { distanceToGeometryMeters } from "../utils/distance.js";
+import { PARTIAL_RESULTS_WARNING } from "../utils/partialResults.js";
 import {
   prepareLayerWhere,
   resolveLayerWhere,
@@ -112,15 +113,17 @@ export type WorkQualityFlags = {
   suspiciousSpelling?: boolean;
 };
 
-export function buildWorkQualityFlags(row: Record<string, unknown>, geometry?: unknown): WorkQualityFlags {
+export function buildWorkQualityFlags(
+  row: Record<string, unknown>,
+  geometry?: unknown,
+  geometryRequested = true,
+): WorkQualityFlags {
   const p = lowerPropertyKeys(row);
   const flags: WorkQualityFlags = {};
-  if (geometryIsNullOrEmpty(geometry)) flags.missingGeometry = true;
+  if (geometryRequested && geometryIsNullOrEmpty(geometry)) flags.missingGeometry = true;
   if (!p.adresse || String(p.adresse).trim() === "") flags.missingAddress = true;
   if (!p.titre || String(p.titre).trim() === "") flags.missingTitle = true;
-  const nd = Number(p.ac_date_debut);
-  const nf = Number(p.ac_date_fin);
-  if (Number.isFinite(nd) && Number.isFinite(nf) && nf < nd) flags.invalidDateOrder = true;
+  if (endsBeforeStart(p.ac_date_debut, p.ac_date_fin)) flags.invalidDateOrder = true;
   if (!p.ac_num || String(p.ac_num).trim() === "") flags.emptyNumeroArrete = true;
   const t = JSON.stringify(p).toUpperCase();
   if (t.includes("PERMANEENT") || t.includes("PERMANENET")) flags.suspiciousSpelling = true;
@@ -131,11 +134,12 @@ export function normalizeTravauxFeature(
   props: Record<string, unknown>,
   geometry: unknown,
   includeAttachmentUrl: boolean,
+  geometryRequested = true,
 ): Record<string, unknown> {
   const p = lowerPropertyKeys(props);
   const d1 = timestampMsToIsoString(p.ac_date_debut);
   const d2 = timestampMsToIsoString(p.ac_date_fin);
-  const flags = buildWorkQualityFlags(p, geometry);
+  const flags = buildWorkQualityFlags(p, geometry, geometryRequested);
   const out: Record<string, unknown> = {
     id: pickId(p),
     numero_arrete: p.ac_num ?? null,
@@ -164,6 +168,7 @@ function shapeFeature(
   mode: VisibilityMode,
   props: Record<string, unknown>,
   geometry: unknown,
+  geometryRequested = true,
 ): Record<string, unknown> {
   if (entry.serviceKey === "equipements") {
     return normalizeEquipementFeatureStable(props, mode, entry.layerName, geometry, entry);
@@ -172,7 +177,7 @@ function shapeFeature(
     return normalizeMobiliteFeature(mode === "public" ? cleanProps(props, entry, mode) : props, geometry);
   }
   if (entry.serviceKey === "travaux") {
-    return normalizeTravauxFeature(props, geometry, mode === "internal");
+    return normalizeTravauxFeature(props, geometry, mode === "internal", geometryRequested);
   }
   return { ...cleanProps(props, entry, mode), geometry };
 }
@@ -254,8 +259,8 @@ async function runQueryLayerInner(
   let anyNullGeometry = false;
   // Ne pas dépendre du respect de resultRecordCount par le portail.
   const features = parsed.features.slice(0, limit).map(f => {
-    if (geometryIsNullOrEmpty(f.geometry)) anyNullGeometry = true;
-    return shapeFeature(entry, input.mode, f.properties, f.geometry);
+    if (returnGeometry && geometryIsNullOrEmpty(f.geometry)) anyNullGeometry = true;
+    return shapeFeature(entry, input.mode, f.properties, f.geometry, returnGeometry);
   });
   if (anyNullGeometry) {
     warnings.push("Au moins une entité sans géométrie utile (geometry null ou vide).");
@@ -377,13 +382,16 @@ async function runSearchNearbyInner(
   }
 
   const withDist: { feature: Record<string, unknown>; distanceMeters: number }[] = [];
+  let unlocated = false;
   for (const f of parsed.features) {
-    const rep = representativeLatLon(f.geometry);
-    if (!rep) {
+    // Partie la plus proche, pas le centre : une zone de stationnement peut
+    // commencer devant l'usager et être centrée hors du rayon.
+    const d = distanceToGeometryMeters(input.lat, input.lon, f.geometry);
+    if (d === null) {
+      unlocated = true;
       warnings.push("Entité ignorée pour la distance : géométrie non exploitable.");
       continue;
     }
-    const d = haversineMeters(input.lat, input.lon, rep.lat, rep.lon);
     if (d <= input.radiusMeters) {
       withDist.push({
         feature: { ...shapeFeature(entry, input.mode, f.properties, f.geometry), distanceMeters: d },
@@ -394,6 +402,9 @@ async function runSearchNearbyInner(
   withDist.sort((a, b) => a.distanceMeters - b.distanceMeters);
   const limit = parseLimit(input.limit ?? cfg.defaultResultLimit, cfg.defaultResultLimit, cfg.maxResultLimit);
   const sliced = withDist.slice(0, limit).map(x => x.feature);
+  if (parsed.rawExceeded || parsed.features.length >= poolLimit || withDist.length > limit || unlocated) {
+    warnings.push(PARTIAL_RESULTS_WARNING);
+  }
 
   return {
     features: sliced,

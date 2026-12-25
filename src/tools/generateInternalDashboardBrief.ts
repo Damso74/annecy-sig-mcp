@@ -2,6 +2,7 @@ import type { AppConfig } from "../config.js";
 import type { VisibilityMode } from "../registry.js";
 import { AppError } from "../utils/errors.js";
 import { runListCurrentWorks, runListLateWorks } from "./works.js";
+import { isPartial } from "../utils/partialResults.js";
 import {
   executiveSummaryHeading,
   mdBullet,
@@ -73,12 +74,15 @@ export async function runGenerateInternalDashboardBrief(
   const curR = cur.map(redactTravail);
   const latR = lat.map(redactTravail);
 
-  const travauxSansGeometrie = current.stats.withoutGeometry;
+  const travauxSansGeometrie = current.stats.withoutGeometry ?? 0;
   const travauxSansAdresse = current.stats.withoutAddress;
   const travauxSansTitre = current.stats.withoutTitle;
   const heuristicNonConforme = countNonConforme(curR) + countNonConforme(latR);
 
   const qualityAlerts: string[] = [];
+  for (const [label, list] of [["en cours", current], ["en retard", late]] as const) {
+    if (isPartial(list)) qualityAlerts.push(`Liste des travaux ${label} incomplète : les totaux sont des minimums.`);
+  }
   if (travauxSansGeometrie > 0) qualityAlerts.push(`${travauxSansGeometrie} travaux en cours sans géométrie (échantillon courant).`);
   if (travauxSansAdresse > 0) qualityAlerts.push(`${travauxSansAdresse} travaux en cours sans adresse renseignée.`);
   if (late.stats.totalReturned > 0) qualityAlerts.push(`${late.stats.totalReturned} chantier(s) signalé(s) « en cours hors délai ».`);

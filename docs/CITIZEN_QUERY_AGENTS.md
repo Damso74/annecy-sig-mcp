@@ -41,9 +41,9 @@ Il n'existe pas d'argument `mode` : l'outil est toujours en mode public.
 | --- | --- |
 | `status` | Détermine la conduite à tenir (section 3). |
 | `citizenAnswer` | Texte à relayer. Il contient déjà le disclaimer et, si besoin, les mentions « Liste partielle » et l'avertissement temps réel. |
-| `items` | Éléments trouvés : `label`, `address`, `distance_m` (autour d'un point), `geometry`. Seule source autorisée pour citer un lieu. |
+| `items` | Éléments trouvés : `label`, `address`, `distance_m` (autour d'un point), `geometry`, `properties` (`pmr` et `accessibilite` si connus ; détail public pour les travaux). Seule source autorisée pour citer un lieu. |
 | `limitations` | Limites à rappeler quand c'est utile (pas d'horaires temps réel, pas d'information opposable, précision géographique limitée…). |
-| `recommendedTool`, `recommendedArguments` | Traçabilité de l'appel fait. À ne pas montrer à l'usager. |
+| `recommendedTool`, `recommendedArguments` | Traçabilité de l'appel fait (pour les parkings, un seul des deux ; `citizenAnswer` nomme les deux couches). À ne pas montrer à l'usager. |
 | `source.mode` | Toujours `"public"`. |
 
 ## 3. Conduite à tenir par statut
@@ -53,7 +53,9 @@ Il n'existe pas d'argument `mode` : l'outil est toujours en mode public.
 - Relayer `citizenAnswer`, puis présenter au plus 3 à 5 éléments de `items`
   (libellé, adresse, distance si présente).
 - Si `items` est vide (« Aucun résultat à proximité », « Aucun élément
-  trouvé »), le dire simplement. Ne pas chercher un résultat ailleurs.
+  trouvé »), le dire simplement, sans conclure à une absence : garder la
+  phrase « Cela ne prouve pas qu'il n'y en a pas » ou « la recherche est
+  incomplète ». Ne pas chercher un résultat ailleurs.
 - Si la réponse indique « Liste partielle », ne pas la présenter comme
   exhaustive ; proposer de préciser un lieu.
 

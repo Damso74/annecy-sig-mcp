@@ -80,7 +80,7 @@ Chaque ligne d’inventaire porte un tableau `diagnostics[]` typé :
   "code": "SAMPLE_FAILED",
   "severity": "error",
   "message": "Failed to execute query (ArcGIS).",
-  "details": { "fallbackChain": ["registry_valid", "star", "objectid_only"] }
+  "details": { "fallbackChain": ["registry_valid", "objectid_only"] }
 }
 ```
 
