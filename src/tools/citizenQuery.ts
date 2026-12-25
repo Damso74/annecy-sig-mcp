@@ -69,7 +69,7 @@ const SPORT_TYPE_UNKNOWN_NOTICE =
   "Les données publiques ne précisent pas le type d'équipement (piscine, gymnase, stade…) : je ne peux pas dire lesquels de ces lieux correspondent à votre demande.";
 
 const EMPTY_NOT_ABSENCE_NOTICE =
-  "Cela ne prouve pas qu'il n'y en a pas : les données peuvent être incomplètes.";
+  "Cela ne prouve pas qu'il n'y en a pas : seules ces données ont été consultées, et elles peuvent être incomplètes.";
 
 const INCOMPLETE_SEARCH_ANSWER =
   "Je n'ai rien trouvé, mais la recherche est incomplète : je ne peux pas affirmer qu'il n'y en a pas.";
@@ -349,7 +349,7 @@ async function handleWorksIntent(
       citizenAnswer: answerWithNotices(
         items.length > 0
           ? `J'ai trouvé ${items.length} chantier(s) en cours à proximité, vue citoyenne filtrée.`
-          : emptyAnswer("Aucun chantier en cours connu à cette distance.", incomplete),
+          : emptyAnswer(`Aucun chantier en cours connu à cette distance (rayon de ${out.radiusMeters} m).`, incomplete),
         query, items.length > 0 && (incomplete || items.length >= limit), periodNotice,
       ),
       recommendedTool: "search_public_works_nearby",
@@ -509,7 +509,7 @@ export async function runCitizenQuery(
         citizenAnswer: answerWithNotices(
           items.length > 0
             ? `J'ai trouvé ${items.length} résultat(s) autour du point indiqué dans la couche « ${top.layerName} ».`
-            : emptyAnswer(`Aucun résultat à proximité dans la couche « ${top.layerName} ».`, incomplete),
+            : emptyAnswer(`Aucun résultat à proximité (rayon de ${out.radiusMeters} m) dans la couche « ${top.layerName} ».`, incomplete),
           trimmed, items.length > 0 && (incomplete || items.length >= limit), items.length > 0 ? criteriaNotices : [],
         ),
         recommendedTool: "search_nearby",

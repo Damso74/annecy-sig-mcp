@@ -37,7 +37,8 @@ Relecture contradictoire du même jour (`tests/relectureContradictoire.test.ts`)
   la partie la plus proche. Une zone ou une ligne étendue n'est plus annoncée
   comme absente ; `distanceMeters` vaut 0 à l'intérieur d'une surface.
 - **Réponses vides** : `citizen_query` dit qu'une réponse vide ne prouve pas
-  une absence, et que la recherche est incomplète si la limite est atteinte ou
+  une absence, annonce le rayon et la couche cherchés, et dit que la recherche
+  est incomplète si la limite est atteinte ou
   si un élément reçu n'a pas de position exploitable.
 - **Listes coupées** : `search_nearby`, `list_current_works`, `list_late_works`
   et le brief interne avertissent aussi.

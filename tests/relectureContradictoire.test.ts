@@ -170,6 +170,17 @@ it.each([
   expect(r.citizenAnswer).toContain("Cela ne prouve pas qu'il n'y en a pas");
 });
 
+it("réponse vide près d'un point : le rayon et la couche cherchés sont annoncés", async () => {
+  // Questions 26 et 42 du jeu de 60 : l'élément existe, mais plus loin ou dans une autre couche.
+  const ask = (query: string) => runCitizenQuery(cfg, { query, lat: LAT, lon: LON });
+  useMock({ match: isMeta, body: layerMeta }, { match: "/query", body: collection([feature(1, farPoint)]) });
+  expect((await ask("École proche du 5 impasse")).citizenAnswer).toContain("rayon de 1000 m");
+  expect((await ask("Des travaux près d'ici ?")).citizenAnswer).toContain("rayon de 1000 m");
+  const parking = (await ask("Un parking dans le coin, vite !")).citizenAnswer;
+  expect(parking).toContain("« Parking relais »");
+  expect(parking).toContain("seules ces données ont été consultées");
+});
+
 it("une liste coupée et vide ne dit pas « Aucun chantier »", async () => {
   useMock(
     { match: "f=geojson", body: { error: { code: 400 } } },
