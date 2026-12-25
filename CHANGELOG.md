@@ -31,6 +31,20 @@
   (`SECURITY.md` §3). La valeur `star` reste dans les contrats JSON pour
   compatibilité mais n'est plus produite.
 
+Relecture contradictoire du même jour (`tests/relectureContradictoire.test.ts`) :
+
+- **Équipements à proximité** : `search_nearby` mesure lui aussi la distance à
+  la partie la plus proche. Une zone ou une ligne étendue n'est plus annoncée
+  comme absente ; `distanceMeters` vaut 0 à l'intérieur d'une surface.
+- **Réponses vides** : `citizen_query` dit qu'une réponse vide ne prouve pas
+  une absence, et que la recherche est incomplète si la limite est atteinte ou
+  si un élément reçu n'a pas de position exploitable.
+- **Listes coupées** : `search_nearby`, `list_current_works`, `list_late_works`
+  et le brief interne avertissent aussi.
+- **Dates** : une date avec heure mais sans fuseau garde le jour écrit ; un
+  format non ISO (« 02/07/2026 ») est refusé au lieu d'être lu à l'américaine.
+- **Pannes** : la réponse `{ "status": "error" }` n'est plus gardée en cache.
+
 ### V1.3.2 — tests sans réseau, santé publique réduite (2026-12-10)
 
 - **Tests** : les 5 tests « réseau optionnel » (`RUN_NETWORK_TESTS`) des

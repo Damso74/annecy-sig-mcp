@@ -53,7 +53,9 @@ Il n'existe pas d'argument `mode` : l'outil est toujours en mode public.
 - Relayer `citizenAnswer`, puis présenter au plus 3 à 5 éléments de `items`
   (libellé, adresse, distance si présente).
 - Si `items` est vide (« Aucun résultat à proximité », « Aucun élément
-  trouvé »), le dire simplement. Ne pas chercher un résultat ailleurs.
+  trouvé »), le dire simplement, sans conclure à une absence : garder la
+  phrase « Cela ne prouve pas qu'il n'y en a pas » ou « la recherche est
+  incomplète ». Ne pas chercher un résultat ailleurs.
 - Si la réponse indique « Liste partielle », ne pas la présenter comme
   exhaustive ; proposer de préciser un lieu.
 

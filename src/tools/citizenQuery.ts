@@ -24,11 +24,8 @@
 import type { AppConfig } from "../config.js";
 import { runRecommendLayersForIntent } from "./recommendLayersForIntent.js";
 import { runQueryLayer, runSearchNearby } from "./queryLayer.js";
-import {
-  PUBLIC_WORKS_PARTIAL_WARNING,
-  runListPublicWorks,
-  runSearchPublicWorksNearby,
-} from "./publicWorks.js";
+import { runListPublicWorks, runSearchPublicWorksNearby } from "./publicWorks.js";
+import { isPartial } from "../utils/partialResults.js";
 import { errorCode, errorMessages } from "../utils/errors.js";
 import { parseLatLon, parseRadiusMeters } from "../utils/validation.js";
 
@@ -70,6 +67,12 @@ const ACCESSIBILITY_NOT_FILTERED_NOTICE =
 
 const SPORT_TYPE_UNKNOWN_NOTICE =
   "Les données publiques ne précisent pas le type d'équipement (piscine, gymnase, stade…) : je ne peux pas dire lesquels de ces lieux correspondent à votre demande.";
+
+const EMPTY_NOT_ABSENCE_NOTICE =
+  "Cela ne prouve pas qu'il n'y en a pas : les données peuvent être incomplètes.";
+
+const INCOMPLETE_SEARCH_ANSWER =
+  "Je n'ai rien trouvé, mais la recherche est incomplète : je ne peux pas affirmer qu'il n'y en a pas.";
 
 const OUT_OF_SCOPE_HINT =
   "Ce service expose uniquement les couches SIG publiques d'Annecy (équipements, mobilité, vue travaux citoyenne). Pour toute autre demande, consulter les canaux officiels de la Ville d'Annecy.";
@@ -251,6 +254,11 @@ function asksOtherPeriod(query: string): boolean {
   return /(prevu|prochain|a venir|futur|bientot|demain|\bhier\b|retard|hors delai|termine|semaine|\bmois\b|week-?end|\b20\d\d\b)/.test(norm);
 }
 
+/** Une réponse vide n'est jamais présentée comme une absence certaine. */
+function emptyAnswer(summary: string, incomplete: boolean): string {
+  return incomplete ? INCOMPLETE_SEARCH_ANSWER : `${summary} ${EMPTY_NOT_ABSENCE_NOTICE}`;
+}
+
 function answerWithNotices(
   summary: string,
   query: string,
@@ -325,7 +333,7 @@ async function handleWorksIntent(
       limit,
     };
     const out = await runSearchPublicWorksNearby(cfg, args);
-    const incomplete = out.warnings.includes(PUBLIC_WORKS_PARTIAL_WARNING);
+    const incomplete = isPartial(out);
     const items: CitizenQueryItem[] = out.items.map(it => ({
       label: it.titre_public ?? undefined,
       address: it.secteur_public ?? it.commune_deleguee ?? undefined,
@@ -341,9 +349,7 @@ async function handleWorksIntent(
       citizenAnswer: answerWithNotices(
         items.length > 0
           ? `J'ai trouvé ${items.length} chantier(s) en cours à proximité, vue citoyenne filtrée.`
-          : incomplete
-            ? "Je n'ai pas trouvé de chantier en cours à cette distance, mais la recherche est incomplète : je ne peux pas affirmer qu'il n'y en a pas."
-            : "Aucun chantier en cours connu à cette distance.",
+          : emptyAnswer("Aucun chantier en cours connu à cette distance.", incomplete),
         query, items.length > 0 && (incomplete || items.length >= limit), periodNotice,
       ),
       recommendedTool: "search_public_works_nearby",
@@ -355,6 +361,7 @@ async function handleWorksIntent(
   }
   // Sans coordonnées : on liste les travaux actifs sur le périmètre Annecy.
   const out = await runListPublicWorks(cfg, { mode: "public", limit });
+  const incomplete = isPartial(out);
   const items: CitizenQueryItem[] = out.items.map(it => ({
     label: it.titre_public ?? undefined,
     address: it.secteur_public ?? it.commune_deleguee ?? undefined,
@@ -368,9 +375,9 @@ async function handleWorksIntent(
     citizenAnswer: answerWithNotices(
       items.length > 0
         ? "Voici les travaux actifs (vue citoyenne filtrée). Pour cibler un quartier précis, indiquez un lieu."
-        : "Aucun chantier actif n'est référencé pour aujourd'hui.",
+        : emptyAnswer("Aucun chantier actif n'est référencé pour aujourd'hui.", incomplete),
       query,
-      out.warnings.includes(PUBLIC_WORKS_PARTIAL_WARNING),
+      items.length > 0 && incomplete,
       periodNotice,
     ),
     recommendedTool: "list_public_works",
@@ -495,14 +502,15 @@ export async function runCitizenQuery(
         mode: "public",
       });
       const items = out.features.map(buildItem);
+      const incomplete = isPartial(out);
       return {
         query: trimmed,
         status: "answered",
         citizenAnswer: answerWithNotices(
           items.length > 0
             ? `J'ai trouvé ${items.length} résultat(s) autour du point indiqué dans la couche « ${top.layerName} ».`
-            : `Aucun résultat à proximité dans la couche « ${top.layerName} ».`,
-          trimmed, items.length >= limit, items.length > 0 ? criteriaNotices : [],
+            : emptyAnswer(`Aucun résultat à proximité dans la couche « ${top.layerName} ».`, incomplete),
+          trimmed, items.length > 0 && (incomplete || items.length >= limit), items.length > 0 ? criteriaNotices : [],
         ),
         recommendedTool: "search_nearby",
         recommendedArguments: top.suggestedCall.args,
@@ -525,7 +533,7 @@ export async function runCitizenQuery(
       citizenAnswer: answerWithNotices(
         items.length > 0
           ? `Voici ${items.length} élément(s) dans la couche « ${top.layerName} ».`
-          : `Aucun élément trouvé pour cette question dans la couche « ${top.layerName} ».`,
+          : emptyAnswer(`Aucun élément trouvé pour cette question dans la couche « ${top.layerName} ».`, false),
         trimmed, items.length >= limit,
         items.length > 0 ? [PLACE_NOT_FILTERED_NOTICE, ...criteriaNotices] : [],
       ),

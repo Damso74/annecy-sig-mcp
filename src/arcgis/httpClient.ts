@@ -122,9 +122,10 @@ function ttlFor(url: string, cfg: AppConfig): number {
   return isMeta ? cfg.arcgisMetadataCacheTtlMs : cfg.arcgisCacheTtlMs;
 }
 
-/** ArcGIS signale aussi ses pannes en HTTP 200, avec un objet `error` dans le corps. */
+/** ArcGIS signale aussi ses pannes en HTTP 200 : `{ error }` ou `{ status: "error", messages }`. */
 function isArcgisErrorBody(body: unknown): boolean {
-  return body !== null && typeof body === "object" && "error" in body;
+  if (body === null || typeof body !== "object") return false;
+  return "error" in body || ("status" in body && body.status === "error");
 }
 
 export const networkArcgisHttpClient: ArcgisHttpClient = {

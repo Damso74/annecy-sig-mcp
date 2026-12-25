@@ -3,8 +3,9 @@ import { getLayerEntry } from "../registry.js";
 import type { LayerRegistryEntry, VisibilityMode } from "../registry.js";
 import { getLayerMetadata, isSpatialRejection, queryLayerRequest } from "../arcgis/client.js";
 import { endsBeforeStart, timestampMsToIsoString } from "../utils/dates.js";
-import { geometryIsNullOrEmpty, representativeLatLon } from "../utils/geometry.js";
-import { haversineMeters } from "../utils/distance.js";
+import { geometryIsNullOrEmpty } from "../utils/geometry.js";
+import { distanceToGeometryMeters } from "../utils/distance.js";
+import { PARTIAL_RESULTS_WARNING } from "../utils/partialResults.js";
 import {
   prepareLayerWhere,
   resolveLayerWhere,
@@ -381,13 +382,16 @@ async function runSearchNearbyInner(
   }
 
   const withDist: { feature: Record<string, unknown>; distanceMeters: number }[] = [];
+  let unlocated = false;
   for (const f of parsed.features) {
-    const rep = representativeLatLon(f.geometry);
-    if (!rep) {
+    // Partie la plus proche, pas le centre : une zone de stationnement peut
+    // commencer devant l'usager et être centrée hors du rayon.
+    const d = distanceToGeometryMeters(input.lat, input.lon, f.geometry);
+    if (d === null) {
+      unlocated = true;
       warnings.push("Entité ignorée pour la distance : géométrie non exploitable.");
       continue;
     }
-    const d = haversineMeters(input.lat, input.lon, rep.lat, rep.lon);
     if (d <= input.radiusMeters) {
       withDist.push({
         feature: { ...shapeFeature(entry, input.mode, f.properties, f.geometry), distanceMeters: d },
@@ -398,6 +402,9 @@ async function runSearchNearbyInner(
   withDist.sort((a, b) => a.distanceMeters - b.distanceMeters);
   const limit = parseLimit(input.limit ?? cfg.defaultResultLimit, cfg.defaultResultLimit, cfg.maxResultLimit);
   const sliced = withDist.slice(0, limit).map(x => x.feature);
+  if (parsed.rawExceeded || parsed.features.length >= poolLimit || withDist.length > limit || unlocated) {
+    warnings.push(PARTIAL_RESULTS_WARNING);
+  }
 
   return {
     features: sliced,

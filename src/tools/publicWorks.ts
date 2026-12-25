@@ -6,6 +6,7 @@ import { endsBeforeStart, parseIsoDayOrToday, timestampMsToIsoString } from "../
 import { geometryIsNullOrEmpty } from "../utils/geometry.js";
 import { distanceToGeometryMeters } from "../utils/distance.js";
 import { parseLatLon, parseRadiusMeters } from "../utils/validation.js";
+import { PARTIAL_RESULTS_WARNING } from "../utils/partialResults.js";
 import { buildPublicWorkId } from "../utils/publicId.js";
 import { SERVER_VERSION } from "../runtime/version.js";
 import type {
@@ -82,10 +83,6 @@ const FORBIDDEN_PUBLIC_WORK_KEY_SUBSTRINGS = [
   "description",
   "objectid",
 ] as const;
-
-/** Avertissement ajouté quand d'autres chantiers peuvent exister au-delà de la réponse. */
-export const PUBLIC_WORKS_PARTIAL_WARNING =
-  "Liste peut-être incomplète : la limite de résultats est atteinte, d’autres chantiers peuvent exister.";
 
 const PUBLIC_DISCLAIMER =
   "Information indicative issue d’un flux public filtré. Pour une information opposable, consulter les canaux officiels de la Ville.";
@@ -418,7 +415,7 @@ export async function runListPublicWorks(
   );
 
   if (parsed.rawExceeded || parsed.features.length >= limit) {
-    warnings.push(PUBLIC_WORKS_PARTIAL_WARNING);
+    warnings.push(PARTIAL_RESULTS_WARNING);
   }
 
   if (items.some(i => i.qualityFlags.missingGeometry) && includeGeometry) {
@@ -545,8 +542,13 @@ export async function runSearchPublicWorksNearby(
   });
   const sliced = itemsWithDistance.slice(0, limit);
 
-  if (parsed.rawExceeded || parsed.features.length >= poolLimit || itemsWithDistance.length > limit) {
-    warnings.push(PUBLIC_WORKS_PARTIAL_WARNING);
+  if (
+    parsed.rawExceeded ||
+    parsed.features.length >= poolLimit ||
+    itemsWithDistance.length > limit ||
+    geometryUnusableCount > 0
+  ) {
+    warnings.push(PARTIAL_RESULTS_WARNING);
   }
 
   const result: PublicWorksNearbyResult = {

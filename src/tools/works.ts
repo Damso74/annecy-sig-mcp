@@ -6,6 +6,7 @@ import { withToolTracing } from "../runtime/logger.js";
 import { parseIsoDayOrToday } from "../utils/dates.js";
 import { assertSafeWhere, parseLimit, validateServiceLayer } from "../utils/validation.js";
 import { geometryIsNullOrEmpty } from "../utils/geometry.js";
+import { PARTIAL_RESULTS_WARNING } from "../utils/partialResults.js";
 import { normalizeTravauxFeature } from "./queryLayer.js";
 
 const TRAVAUX_SERVICE = "travaux";
@@ -89,7 +90,8 @@ async function runListCurrentWorksInner(
     );
   }
   if (parsed.formatUsed === "json") warnings.add("Réponse Esri JSON (pas GeoJSON).");
-  const rows = parsed.features.map(f => normalizeTravauxFeature(f.properties, f.geometry, true, returnGeometry));
+  if (parsed.rawExceeded || parsed.features.length >= limit) warnings.add(PARTIAL_RESULTS_WARNING);
+  const rows = parsed.features.slice(0, limit).map(f => normalizeTravauxFeature(f.properties, f.geometry, true, returnGeometry));
 
   return {
     date: isoDay,
@@ -149,7 +151,8 @@ async function runListLateWorksInner(
       `Champs registre absents sur la couche ArcGIS (non inclus dans outFields) : ${sample}${more}`,
     );
   }
-  const rows = parsed.features.map(f => normalizeTravauxFeature(f.properties, f.geometry, true, returnGeometry));
+  if (parsed.rawExceeded || parsed.features.length >= limit) warnings.push(PARTIAL_RESULTS_WARNING);
+  const rows = parsed.features.slice(0, limit).map(f => normalizeTravauxFeature(f.properties, f.geometry, true, returnGeometry));
 
   return {
     travaux: rows,

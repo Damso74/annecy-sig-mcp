@@ -102,16 +102,18 @@ function isRealCalendarDay(isoDay: string): boolean {
 export function parseIsoDayOrToday(raw?: string): string {
   const t = raw?.trim();
   if (!t) return annecyIsoDay();
-  const day = /^\d{4}-\d{2}-\d{2}(?!\d)/.exec(t)?.[0];
-  const ms = Date.parse(t);
-  if (!Number.isFinite(ms) || (day && !isRealCalendarDay(day))) {
+  // Seul l'ISO est lu : `Date.parse` prendrait « 02/07/2026 » pour le 7 février.
+  const [, day, time, offset] = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}[\d:.]*)(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(t) ?? [];
+  const ms = Date.parse(`${day}T${time ?? "00:00"}${offset ?? "Z"}`);
+  if (!day || !Number.isFinite(ms) || !isRealCalendarDay(day)) {
     throw new AppError(
       "VALIDATION_ERROR",
       "Date invalide : fournir une date ISO existante (YYYY-MM-DD ou chaîne ISO 8601).",
       {},
     );
   }
-  return day === t ? t : annecyIsoDay(new Date(ms));
+  // Sans fuseau, le jour écrit est déjà celui d'Annecy, quel que soit le fuseau du serveur.
+  return offset ? annecyIsoDay(new Date(ms)) : day;
 }
 
 /** Vrai seulement si les deux dates sont renseignées et que la fin précède le début. */
